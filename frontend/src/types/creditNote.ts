@@ -11,6 +11,7 @@ export type ReturnReason =
 export type RefundMode = 'CASH' | 'CARD' | 'UPI';
 export type CreditNoteTab =
   | 'NEEDS_APPROVAL'
+  | 'DONE'
   | 'EXCHANGE'
   | 'STORE_CREDIT'
   | 'REFUNDED'
@@ -107,6 +108,8 @@ export interface CreditNoteSummary {
   tabs: {
     all: number;
     needsApproval: number;
+    /** Finished returns (any settlement) */
+    done?: number;
     exchange: number;
     storeCredit: number;
     refunded: number;

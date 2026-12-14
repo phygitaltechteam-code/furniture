@@ -1,6 +1,6 @@
 import {ApiResponse} from '@/types';
 import {ListResult} from '@/types/org';
-import {ShopProduct, ShopProductParams} from '@/types/shopProduct';
+import {BarcodePart, ProductSuggestion, ShopProduct, ShopProductParams} from '@/types/shopProduct';
 import {api} from '@/utils/axios';
 
 type Res<T> = Promise<ApiResponse<T>>;
@@ -44,6 +44,25 @@ export const saveShopProduct = ({
   (id
     ? api.patch(`${BASE}/${id}`, body)
     : api.post(BASE, toFormData(body, files))) as unknown as Res<ShopProduct>;
+
+/** Is "Fill from photo" set up on the server? */
+export const getAiFillStatus = () =>
+  api.get(`${BASE}/ai-fill`) as unknown as Res<{enabled: boolean}>;
+
+/** One product photo -> suggested form fields (nothing is saved) */
+export const aiFillFromPhoto = (file: File) => {
+  const form = new FormData();
+  form.append('image', file);
+  return api.post(`${BASE}/ai-fill`, form, {timeout: 120_000}) as unknown as Res<ProductSuggestion>;
+};
+
+export const previewBarcodes = (body: {
+  categoryId: string;
+  subcategoryId?: string | null;
+  parts: BarcodePart[];
+  taken: string[];
+  rows: {variantName: string; price?: number}[];
+}) => api.post(`${BASE}/barcodes/preview`, body) as unknown as Res<string[]>;
 
 export const deleteShopProduct = (id: string) =>
   api.delete(`${BASE}/${id}`) as unknown as Res<object>;

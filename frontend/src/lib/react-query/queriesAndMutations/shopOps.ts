@@ -3,6 +3,7 @@ import {
   createExpense,
   getShopDashboard,
   openCounter,
+  OpenCounterInput,
 } from '@/lib/api/shopOps';
 import {
   BILL_KEYS,
@@ -26,7 +27,7 @@ export const useShopDashboard = (panel: string) =>
 
 export const useOpenCounter = (panel: string) =>
   useBillMutation(
-    (openingCash: number) => openCounter(panel, openingCash),
+    (input: number | OpenCounterInput) => openCounter(panel, input),
     'Failed to open counter',
   );
 

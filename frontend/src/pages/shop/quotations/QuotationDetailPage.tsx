@@ -1,13 +1,14 @@
 import {ConfirmDialog} from '@/components/Forms';
 import {PageHeader} from '@/components/ui';
 import {useQuotation, useQuotationStatus} from '@/lib/react-query/queriesAndMutations/quotation';
-import {Quotation} from '@/types/quotation';
+import FollowUpDialog from '@/components/Quotations/FollowUpDialog';
+import {CHANNEL_LABEL, OUTCOME_LABEL, Quotation} from '@/types/quotation';
 import {getErrorMessage} from '@/utils/axios';
 import {inr} from '@/utils/money';
 import {Link, useNavigate, useParams} from '@tanstack/react-router';
-import {CheckCircle2, Loader2, Mail, MessageCircle, Pencil, Printer, Receipt, Send, XCircle} from 'lucide-react';
+import {CheckCircle2, Loader2, Mail, MessageCircle, Pencil, PhoneCall, Printer, Receipt, Send, XCircle} from 'lucide-react';
 import {useState} from 'react';
-import {QuotationStatusPill} from './QuotationListPage';
+import {followUpText, QuotationStatusPill} from './QuotationListPage';
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-IN', {day: '2-digit', month: 'short', year: 'numeric'});
 
@@ -131,6 +132,7 @@ const QuotationDetailPage = () => {
   const {data: q, isPending, isError, error} = useQuotation(quotationId);
   const status = useQuotationStatus();
   const [confirmReject, setConfirmReject] = useState(false);
+  const [following, setFollowing] = useState(false);
 
   const shareText = q
     ? `Dear ${q.customerName}, thank you for visiting ${q.shop.company.name}. Your quotation ${q.quotationNumber} for ${inr(q.totalAmount)} (${q.items.length} item${q.items.length > 1 ? 's' : ''}) is valid until ${date(q.validUntil)}. We look forward to serving you.`
@@ -208,6 +210,50 @@ const QuotationDetailPage = () => {
               )}
               {q.status === 'REJECTED' && <p className="text-sm text-on-surface-variant">The customer declined this quotation.</p>}
             </div>
+            {/* Follow-up: next call and what was said so far */}
+            <div className="panel space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold">Follow-up</p>
+                {openable && q.nextFollowUpAt && (
+                  <span className="text-xs font-semibold text-burgundy">
+                    Next: {followUpText(q.nextFollowUpAt)?.text}
+                  </span>
+                )}
+              </div>
+              {openable ? (
+                <button type="button" className="btn-primary w-full" onClick={() => setFollowing(true)}>
+                  <PhoneCall size={15} /> Log follow-up
+                </button>
+              ) : (
+                <p className="text-xs text-outline">This quotation is closed; no more follow-up.</p>
+              )}
+              {q.followUps?.length ? (
+                <ol className="space-y-3 border-l-2 border-ivory-300 pl-3">
+                  {q.followUps.map((f) => (
+                    <li key={f.id} className="text-xs">
+                      <p className="font-semibold text-espresso">
+                        {CHANNEL_LABEL[f.channel] ?? f.channel} · {OUTCOME_LABEL[f.outcome] ?? f.outcome}
+                      </p>
+                      <p className="text-outline">
+                        {new Date(f.createdAt).toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                        {f.createdByName ? ` · ${f.createdByName}` : ''}
+                      </p>
+                      {f.note && <p className="mt-0.5 whitespace-pre-line text-on-surface-variant">{f.note}</p>}
+                      {f.nextFollowUpAt && (
+                        <p className="mt-0.5 text-outline">Next set for {date(f.nextFollowUpAt)}</p>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-xs text-outline">No follow-up logged yet.</p>
+              )}
+            </div>
             <div className="panel space-y-2 p-4">
               <p className="text-sm font-semibold">Share with the customer</p>
               <a
@@ -235,6 +281,7 @@ const QuotationDetailPage = () => {
         </div>
       )}
 
+      {q && following && <FollowUpDialog open quotation={q} onClose={() => setFollowing(false)} />}
       <ConfirmDialog
         open={confirmReject}
         title="Mark as declined?"

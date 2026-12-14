@@ -18,6 +18,16 @@ import {Link, Navigate, Outlet, useRouterState} from '@tanstack/react-router';
 import {Loader2, ShieldAlert} from 'lucide-react';
 import {ReactNode, useState} from 'react';
 
+/**
+ * Billing screens open full screen, without the sidebar and header: the POS
+ * and a single sales bill (Phase 4). They carry their own Back button.
+ */
+const FULL_SCREEN = [
+  /^\/shop-admin\/new-bill\/?$/,
+  /^\/(shop-admin|branch-admin)\/(sales|purchase)-bills\/[^/]+\/?$/,
+];
+export const isFullScreen = (path: string) => FULL_SCREEN.some((r) => r.test(path));
+
 const Centered = ({children}: {children: ReactNode}) => (
   <div className="flex min-h-screen items-center justify-center bg-ivory p-4">
     {children}
@@ -122,6 +132,14 @@ const AppLayout = () => {
     !!shopModule && levelOf(me.permissions, shopModule) === 'view';
   // A company admin on the shop screens works in one shop: which one?
   const pickShop = me.role === 'ADMIN' && inShopPanel(pathname) && !ownerShop;
+
+  if (allowed && !pickShop && isFullScreen(pathname)) {
+    return (
+      <div className="h-screen overflow-hidden bg-ivory">
+        <Outlet />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-ivory">

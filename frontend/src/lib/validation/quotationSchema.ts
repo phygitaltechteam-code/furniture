@@ -50,6 +50,14 @@ export const quotationSchema = z.object({
     .min(1, 'Valid Until is required')
     .refine((v) => new Date(v).getTime() >= new Date().setHours(0, 0, 0, 0), 'Valid Until cannot be in the past'),
   extraCharges: money('Delivery / Installation Charges'),
+  /** yyyy-mm-dd; empty = no follow-up planned */
+  nextFollowUpAt: z
+    .string()
+    .optional()
+    .refine(
+      (v) => !v || new Date(v).getTime() >= new Date().setHours(0, 0, 0, 0),
+      'Follow-up date cannot be in the past',
+    ),
   terms: field({label: 'Terms & Conditions', kind: 'text', max: 2000, required: false}),
   notes: field({label: 'Notes', kind: 'text', max: 1000, required: false}),
   items: z.array(itemSchema).min(1, 'Add at least one item').max(100, 'At most 100 items'),
@@ -86,6 +94,7 @@ export const EMPTY_QUOTATION: QuotationValues = {
   saleType: 'RETAIL',
   validUntil: inDays(15),
   extraCharges: '',
+  nextFollowUpAt: inDays(2),
   terms: DEFAULT_TERMS,
   notes: '',
   items: [{...EMPTY_ITEM}],
@@ -100,6 +109,12 @@ export const fromQuotation = (q: Quotation): QuotationValues => ({
   saleType: q.saleType,
   validUntil: q.validUntil.slice(0, 10),
   extraCharges: q.extraCharges ? String(q.extraCharges) : '',
+  // A follow-up date already gone by becomes today, so the quote can be saved
+  nextFollowUpAt: q.nextFollowUpAt
+    ? q.nextFollowUpAt.slice(0, 10) < inDays(0)
+      ? inDays(0)
+      : q.nextFollowUpAt.slice(0, 10)
+    : '',
   terms: q.terms ?? '',
   notes: q.notes ?? '',
   items: q.items.map((i) => ({
@@ -123,6 +138,7 @@ export const toQuotationPayload = (v: QuotationOutput): QuotationPayload => ({
   saleType: v.saleType,
   validUntil: v.validUntil,
   extraCharges: v.extraCharges ?? 0,
+  nextFollowUpAt: v.nextFollowUpAt || null,
   terms: v.terms || undefined,
   notes: v.notes || undefined,
   items: v.items.map((i) => ({

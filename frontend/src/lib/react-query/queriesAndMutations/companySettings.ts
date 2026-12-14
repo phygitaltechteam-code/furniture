@@ -18,10 +18,10 @@ export const useCompanyRules = (panel: 'company-admin' | 'shop-admin' = 'shop-ad
     staleTime: 60_000,
   });
 
-export const useUpdateCompanyRules = () => {
+export const useUpdateCompanyRules = (panel: 'company-admin' | 'shop-admin' = 'company-admin') => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (rules: CompanyRules) => updateCompanyRules(rules),
+    mutationFn: (rules: Partial<CompanyRules>) => updateCompanyRules(rules, panel),
     onSuccess: () => queryClient.invalidateQueries({queryKey: ['companyRules']}),
   });
 };

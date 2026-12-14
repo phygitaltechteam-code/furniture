@@ -1,5 +1,8 @@
 import {ApiResponse} from '@/types';
 import {
+  FollowUpCounts,
+  FollowUpFilter,
+  FollowUpPayload,
   Quotation,
   QuotationBillDraft,
   QuotationListItem,
@@ -19,6 +22,7 @@ export type QuotationParams = {
   limit: number;
   search?: string;
   status?: QuotationStatus;
+  followUp?: FollowUpFilter;
 };
 
 export const getQuotations = (params: QuotationParams) =>
@@ -28,6 +32,7 @@ export const getQuotations = (params: QuotationParams) =>
     items: QuotationListItem[];
     pagination: {page: number; limit: number; total: number; totalPages: number};
     summary: QuotationSummary;
+    followUps: FollowUpCounts;
   }>;
 
 export const getQuotation = (id: string) => api.get(`${BASE}/${id}`) as unknown as Res<Quotation>;
@@ -39,6 +44,9 @@ export const setQuotationStatus = (id: string, status: 'SENT' | 'ACCEPTED' | 'RE
   api.patch(`${BASE}/${id}/status`, {status}) as unknown as Res<Quotation>;
 
 export const deleteQuotation = (id: string) => api.delete(`${BASE}/${id}`) as unknown as Res<object>;
+
+export const addQuotationFollowUp = (id: string, body: FollowUpPayload) =>
+  api.post(`${BASE}/${id}/follow-ups`, body) as unknown as Res<Quotation>;
 
 export const getQuotationBillDraft = (id: string) =>
   api.get(`${BASE}/${id}/bill-draft`) as unknown as Res<QuotationBillDraft>;

@@ -12,6 +12,16 @@ import {ShopScope} from './shopProduct.service';
 type CreateQuotation = z.infer<typeof quotationValidation.createQuotationSchema>;
 type UpdateQuotation = z.infer<typeof quotationValidation.updateQuotationSchema>;
 type QuotationList = z.infer<typeof quotationValidation.listSchema>;
+type FollowUp = z.infer<typeof quotationValidation.followUpSchema>;
+
+/** Quotes still worth following up */
+const OPEN = ['DRAFT', 'SENT', 'ACCEPTED'];
+const dayStart = (offset = 0) => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + offset);
+    return d;
+};
 type Tx = Prisma.TransactionClient;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -25,6 +35,7 @@ const INCLUDE = {
         },
     },
     salesBill: {select: {id: true, billNumber: true, totalAmount: true}},
+    followUps: {orderBy: {createdAt: 'desc' as const}, take: 50},
     shop: {
         select: {
             name: true,
@@ -122,9 +133,24 @@ class QuotationService {
     }
 
     public async list(scope: ShopScope, query: QuotationList) {
+        const followUpWhere = (): Prisma.QuotationWhereInput => {
+            switch (query.followUp) {
+                case 'due':
+                    return {status: {in: OPEN}, nextFollowUpAt: {lt: dayStart(1)}};
+                case 'overdue':
+                    return {status: {in: OPEN}, nextFollowUpAt: {lt: dayStart()}};
+                case 'today':
+                    return {status: {in: OPEN}, nextFollowUpAt: {gte: dayStart(), lt: dayStart(1)}};
+                case 'upcoming':
+                    return {status: {in: OPEN}, nextFollowUpAt: {gte: dayStart(1)}};
+                default:
+                    return {};
+            }
+        };
         const where: Prisma.QuotationWhereInput = {
             ...this.where(scope),
-            status: query.status,
+            ...(query.status ? {status: query.status} : {}),
+            ...followUpWhere(),
             ...(query.search
                 ? {
                       OR: [
@@ -149,6 +175,9 @@ class QuotationService {
                     validUntil: true,
                     status: true,
                     totalAmount: true,
+                    nextFollowUpAt: true,
+                    lastFollowUpAt: true,
+                    followUpCount: true,
                     _count: {select: {items: true}},
                     salesBill: {select: {id: true, billNumber: true}},
                 },
@@ -161,6 +190,12 @@ class QuotationService {
                 _sum: {totalAmount: true},
                 orderBy: {status: 'asc'},
             }),
+        ]);
+        const open = {...this.where(scope), status: {in: OPEN}};
+        const [overdue, dueToday, upcoming] = await prisma.$transaction([
+            prisma.quotation.count({where: {...open, nextFollowUpAt: {lt: dayStart()}}}),
+            prisma.quotation.count({where: {...open, nextFollowUpAt: {gte: dayStart(), lt: dayStart(1)}}}),
+            prisma.quotation.count({where: {...open, nextFollowUpAt: {gte: dayStart(1)}}}),
         ]);
         const today = new Date().setHours(0, 0, 0, 0);
         const summary = Object.fromEntries(
@@ -183,6 +218,7 @@ class QuotationService {
                 query,
             ),
             summary,
+            followUps: {overdue, today: dueToday, upcoming},
         };
     }
 
@@ -278,7 +314,56 @@ class QuotationService {
                 `A ${before.status.toLowerCase()} quotation cannot be marked ${status.toLowerCase()}`,
             );
         }
-        await prisma.quotation.update({where: {id}, data: {status}});
+        // A rejected quote needs no more calls
+        await prisma.quotation.update({
+            where: {id},
+            data: {status, ...(status === 'REJECTED' ? {nextFollowUpAt: null} : {})},
+        });
+        return {before, after: await this.get(scope, id)};
+    }
+
+    /**
+     * Log a call / WhatsApp / visit and set the next follow-up date. The quote
+     * can be moved on (sent / accepted / rejected) in the same step.
+     */
+    public async addFollowUp(
+        scope: ShopScope,
+        id: string,
+        actor: {id: string; fullname?: string | null},
+        data: FollowUp,
+    ) {
+        const before = await this.get(scope, id);
+        if (!OPEN.includes(before.status)) {
+            throw new ApiError(httpStatus.CONFLICT, `A ${before.status.toLowerCase()} quotation needs no follow-up`);
+        }
+        if (data.status && data.status !== before.status) {
+            await this.setStatus(scope, id, data.status);
+        }
+        const closed = data.status === 'REJECTED' || data.outcome === 'NOT_INTERESTED';
+        const next = closed ? null : (data.nextFollowUpAt ?? null);
+        await prisma.$transaction([
+            prisma.quotationFollowUp.create({
+                data: {
+                    quotationId: id,
+                    channel: data.channel,
+                    outcome: data.outcome,
+                    note: data.note ?? null,
+                    nextFollowUpAt: next,
+                    createdById: actor.id,
+                    createdByName: actor.fullname ?? null,
+                },
+            }),
+            prisma.quotation.update({
+                where: {id},
+                data: {
+                    nextFollowUpAt: next,
+                    lastFollowUpAt: new Date(),
+                    followUpCount: {increment: 1},
+                    // Following up a draft means it reached the customer
+                    ...(before.status === 'DRAFT' && !data.status ? {status: 'SENT'} : {}),
+                },
+            }),
+        ]);
         return {before, after: await this.get(scope, id)};
     }
 

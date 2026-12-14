@@ -140,6 +140,7 @@ const BranchList = ({panel}: {panel: Panel}) => {
           )
         }
         onRowClick={editable ? (b) => editor.openEdit(b.id) : undefined}
+        rowClickEdits
         rowActions={
           editable
             ? (b) => [

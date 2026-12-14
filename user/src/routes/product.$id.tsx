@@ -1,10 +1,12 @@
 import {useEffect, useMemo, useState} from 'react';
 import {createFileRoute, Link, useNavigate} from '@tanstack/react-router';
-import {Check, Hammer, Minus, Plus, Ruler, ShieldCheck, Truck, Wrench} from 'lucide-react';
+import {Check, Hammer, Minus, Plus, Ruler, ShieldCheck, Sofa, Truck, Wrench} from 'lucide-react';
 import {useQuery} from '@tanstack/react-query';
 import {api, errorMessage} from '@/lib/api';
 import {useAuth} from '@/lib/auth';
-import {useAddToCart, useProduct} from '@/lib/queries';
+import {useAddToCart, useProduct, useRecommendations} from '@/lib/queries';
+import {rememberViewed, useRecentIds} from '@/lib/recent';
+import RoomPlanner from '@/components/RoomPlanner';
 import {dimsText, inr, shortDate, warrantyText} from '@/lib/format';
 import type {Coupon, ProductDetail, Variant} from '@/lib/types';
 import {ProductGrid, WishlistHeart} from '@/components/ProductCard';
@@ -167,6 +169,14 @@ function ProductPage() {
   const find = (c: string, f: string): Variant | undefined => p?.variants.find((v) => v.variantName === c && v.finish === f);
   const chosen = find(config, finish);
 
+  // "See it in your room" and "Recently viewed" (Phase 5)
+  const [planner, setPlanner] = useState(false);
+  useEffect(() => {
+    if (p?.id) rememberViewed(p.id);
+  }, [p?.id]);
+  const recentIds = useRecentIds().filter((x) => x !== p?.id);
+  const {data: recent} = useRecommendations(recentIds.slice(0, 8));
+
   if (isLoading) return <Spinner />;
   if (error || !p) {
     return error && (error as {response?: {status?: number}}).response?.status === 404 ? (
@@ -242,6 +252,13 @@ function ProductPage() {
               <span className="absolute left-3 top-3 rounded-full bg-gold px-3 py-1 text-xs font-semibold text-white">Made to measure</span>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setPlanner(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-brand/40 bg-brand/5 px-4 py-3 text-sm font-semibold text-brand transition hover:bg-brand/10"
+          >
+            <Sofa size={18} /> See it in your room
+          </button>
           {gallery.length > 1 && (
             <div className="no-scrollbar flex gap-2 overflow-x-auto">
               {gallery.map((url, i) => (
@@ -527,12 +544,66 @@ function ProductPage() {
         </div>
       </section>
 
+      {!!p.boughtTogether?.length && (
+        <section>
+          <SectionTitle title="Often bought together" sub="Other pieces customers bought with this" />
+          <ProductGrid items={p.boughtTogether.slice(0, 4)} />
+        </section>
+      )}
+
+      {!!p.goesWith?.length && (
+        <section>
+          <SectionTitle
+            title={`Complete your ${(p.attributes.room ?? 'room').toLowerCase()}`}
+            sub="Pieces that go well with this one"
+            action={
+              p.attributes.room ? (
+                <Link to="/products" search={{room: p.attributes.room}} className="text-sm font-semibold text-brand hover:underline">
+                  See all
+                </Link>
+              ) : undefined
+            }
+          />
+          <ProductGrid items={p.goesWith.slice(0, 4)} />
+        </section>
+      )}
+
       {p.similar.length > 0 && (
         <section>
           <SectionTitle title="You may also like" />
           <ProductGrid items={p.similar.slice(0, 4)} />
         </section>
       )}
+
+      {!!recent?.viewed.length && (
+        <section>
+          <SectionTitle title="Recently viewed" />
+          <ProductGrid items={recent.viewed.slice(0, 4)} />
+        </section>
+      )}
+
+      <RoomPlanner
+        open={planner}
+        onClose={() => setPlanner(false)}
+        productName={p.name}
+        sizeText={dims}
+        photos={[
+          ...new Map(
+            [
+              ...p.variants.filter((v) => v.image).map((v) => ({url: v.image!, label: v.finish})),
+              ...p.images.map((img) => ({url: img.url, label: img.altText ?? p.name})),
+            ].map((ph) => [ph.url, ph]),
+          ).values(),
+        ].slice(0, 8)}
+        onAddToBag={
+          chosen && chosen.stock > 0
+            ? () => {
+                setPlanner(false);
+                addToBag();
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

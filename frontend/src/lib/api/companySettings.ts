@@ -7,6 +7,10 @@ export interface CompanyRules {
   lowStockDefault: number;
   defaultCreditDays: number;
   minMarginPct: number;
+  /** Discount on the POS / bill form (off: tag price only) */
+  allowBillDiscount: boolean;
+  /** Part-paid bills as customer credit (off: always paid in full) */
+  allowCreditSales: boolean;
 }
 
 type Res<T> = {data: T; message: string};
@@ -36,7 +40,11 @@ export const updateStoreRules = (rules: StoreRules) =>
     (r) => r.data,
   );
 
-export const updateCompanyRules = (rules: CompanyRules) =>
-  (api.patch('/company-admin/settings', rules) as unknown as Promise<Res<CompanyRules>>).then(
+/** The owner saves on Company Profile (company-admin) or, in shop mode, from the shop (shop-admin) */
+export const updateCompanyRules = (
+  rules: Partial<CompanyRules>,
+  panel: 'company-admin' | 'shop-admin' = 'company-admin',
+) =>
+  (api.patch(`/${panel}/settings`, rules) as unknown as Promise<Res<CompanyRules>>).then(
     (r) => r.data,
   );

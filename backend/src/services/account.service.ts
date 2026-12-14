@@ -27,6 +27,7 @@ export const SAFE_USER = {
     jobTitle: true,
     department: true,
     joiningDate: true,
+    exitDate: true,
     permissions: true,
     lastLoginAt: true,
     createdAt: true,

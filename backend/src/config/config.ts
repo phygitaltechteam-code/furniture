@@ -61,6 +61,14 @@ const envVarsSchema = z.object({
         .describe('number of proxies in front of the API; empty when clients connect directly'),
     RAZORPAY_KEY_ID: z.string().optional().describe('Razorpay key id (rzp_test_... or rzp_live_...)'),
     RAZORPAY_KEY_SECRET: z.string().optional().describe('Razorpay key secret'),
+    ANTHROPIC_API_KEY: z
+        .string()
+        .optional()
+        .describe('Claude API key for reading product details from a photo; empty turns the AI fill off'),
+    ONLINE_STORE_ENABLED: z
+        .enum(['true', 'false'])
+        .default('false')
+        .describe('true serves the customer website API (/store); off for now'),
 }).superRefine((env, ctx) => {
     // An empty list lets any website call the API (app.ts), which is only fine on a developer machine
     if (env.NODE_ENV === 'production' && !originsOf(env.CORS_ORIGINS).length) {
@@ -133,4 +141,6 @@ export default {
     cors: {
         origins: originsOf(envVars.CORS_ORIGINS),
     },
+    anthropicApiKey: envVars.ANTHROPIC_API_KEY || undefined,
+    onlineStoreEnabled: envVars.ONLINE_STORE_ENABLED === 'true',
 };

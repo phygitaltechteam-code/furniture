@@ -64,4 +64,16 @@ const billDraft = catchAsync(async (req, res) => {
     return ok(res, await quotationService.billDraft(shopOf(req), id), 'Ready to bill');
 });
 
-export default {list, get, create, update, setStatus, remove, billDraft};
+const followUp = catchAsync(async (req, res) => {
+    const scope = shopOf(req);
+    const {id} = v.idSchema.parse(req.params);
+    const data = v.followUpSchema.parse(req.body);
+    const {after} = await auditService.track(
+        req,
+        {action: 'quotation.followUp', module: 'billing', targetId: id},
+        () => quotationService.addFollowUp(scope, id, {id: req.user.id, fullname: req.user.fullname}, data),
+    );
+    return ok(res, after, 'Follow-up saved', httpStatus.CREATED);
+});
+
+export default {list, get, create, update, setStatus, remove, billDraft, followUp};

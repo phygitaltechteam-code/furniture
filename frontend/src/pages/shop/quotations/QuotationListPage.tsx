@@ -3,11 +3,12 @@ import ListToolbar from '@/components/Org/ListToolbar';
 import {PageHeader} from '@/components/ui';
 import useDebounce from '@/hooks/useDebounce';
 import {useDeleteQuotation, useQuotations} from '@/lib/react-query/queriesAndMutations/quotation';
-import {QUOTATION_STATUS, QuotationListItem, QuotationStatus} from '@/types/quotation';
+import FollowUpDialog from '@/components/Quotations/FollowUpDialog';
+import {FollowUpFilter, QUOTATION_STATUS, QuotationListItem, QuotationStatus} from '@/types/quotation';
 import {getErrorMessage} from '@/utils/axios';
 import {inr} from '@/utils/money';
 import {useNavigate} from '@tanstack/react-router';
-import {Eye, FilePlus2, FileText, Pencil, Receipt, Trash2} from 'lucide-react';
+import {Eye, FilePlus2, FileText, Pencil, PhoneCall, Receipt, Trash2} from 'lucide-react';
 import {useState} from 'react';
 
 export const QuotationStatusPill = ({status, expired}: {status: QuotationStatus; expired?: boolean}) => (
@@ -23,6 +24,34 @@ export const QuotationStatusPill = ({status, expired}: {status: QuotationStatus;
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-IN', {day: '2-digit', month: 'short', year: 'numeric'});
 
+/** "Today", "Tomorrow", "3 days late", "12 Dec" */
+export const followUpText = (iso: string | null) => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  d.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((d.getTime() - today.getTime()) / 86_400_000);
+  if (days < 0) return {text: `${-days} day${days === -1 ? '' : 's'} late`, tone: 'late' as const};
+  if (days === 0) return {text: 'Today', tone: 'today' as const};
+  if (days === 1) return {text: 'Tomorrow', tone: 'soon' as const};
+  return {text: date(iso), tone: 'soon' as const};
+};
+
+const FOLLOW_TONE = {
+  late: 'bg-rose-50 text-rose-700 border-rose-200',
+  today: 'bg-amber-50 text-amber-800 border-amber-200',
+  soon: 'bg-ivory-50 text-on-surface-variant border-ivory-300',
+};
+
+const FOLLOW_FILTERS: {label: string; value: FollowUpFilter | undefined}[] = [
+  {label: 'Any follow-up', value: undefined},
+  {label: 'Due now', value: 'due'},
+  {label: 'Late', value: 'overdue'},
+  {label: 'Today', value: 'today'},
+  {label: 'Upcoming', value: 'upcoming'},
+];
+
 const TABS: {label: string; value: QuotationStatus | undefined}[] = [
   {label: 'All', value: undefined},
   {label: 'Draft', value: 'DRAFT'},
@@ -37,14 +66,18 @@ const QuotationListPage = () => {
   const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<QuotationStatus | undefined>();
+  const [followUp, setFollowUp] = useState<FollowUpFilter | undefined>();
+  const [following, setFollowing] = useState<QuotationListItem | null>(null);
   const [searchText, setSearchText] = useState('');
   const search = useDebounce(searchText, 300);
   const {data, isPending, isFetching, isError, error, refetch} = useQuotations({
     page,
     limit: 10,
     status,
+    followUp,
     search: search || undefined,
   });
+  const fu = data?.followUps ?? {overdue: 0, today: 0, upcoming: 0};
   const remove = useDeleteQuotation();
   const [toDelete, setToDelete] = useState<QuotationListItem | null>(null);
 
@@ -87,6 +120,28 @@ const QuotationListPage = () => {
     {header: 'Valid until', hideBelow: 'md', render: (q) => <span className="text-sm">{date(q.validUntil)}</span>},
     {header: 'Amount', align: 'right', render: (q) => <span className="font-semibold">{inr(q.totalAmount)}</span>},
     {
+      header: 'Follow-up',
+      render: (q) => {
+        const f = ['DRAFT', 'SENT', 'ACCEPTED'].includes(q.status) ? followUpText(q.nextFollowUpAt) : null;
+        return (
+          <div className="flex flex-col items-start gap-0.5">
+            {f ? (
+              <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${FOLLOW_TONE[f.tone]}`}>
+                {f.text}
+              </span>
+            ) : (
+              <span className="text-xs text-outline">—</span>
+            )}
+            {q.followUpCount > 0 && (
+              <span className="text-[11px] text-outline">
+                {q.followUpCount} follow-up{q.followUpCount === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       header: 'Status',
       render: (q) => (
         <div className="flex flex-col items-start gap-1">
@@ -109,6 +164,23 @@ const QuotationListPage = () => {
           </button>
         }
       />
+
+      {fu.overdue + fu.today > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setFollowUp('due');
+            setPage(1);
+          }}
+          className="mb-4 flex w-full items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900 hover:bg-amber-100"
+        >
+          <PhoneCall size={18} className="shrink-0" />
+          <span>
+            <b>{fu.overdue + fu.today}</b> customer{fu.overdue + fu.today === 1 ? '' : 's'} to follow up
+            {fu.overdue > 0 && ` (${fu.overdue} late)`}. Click to see them.
+          </span>
+        </button>
+      )}
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
@@ -135,11 +207,14 @@ const QuotationListPage = () => {
         errorMessage={getErrorMessage(error, 'Failed to load quotations')}
         onRetry={() => refetch()}
         emptyIcon={<FileText size={22} strokeWidth={1.5} />}
-        emptyTitle={status || search ? 'No matching quotations' : 'No quotations yet'}
-        emptyMessage={status || search ? undefined : 'Make a quote with catalog items or custom made-to-measure pieces.'}
+        emptyTitle={status || search || followUp ? 'No matching quotations' : 'No quotations yet'}
+        emptyMessage={status || search || followUp ? undefined : 'Make a quote with catalog items or custom made-to-measure pieces.'}
         onRowClick={view}
         rowActions={(q) => [
           {label: 'View / Print', icon: <Eye size={16} />, onClick: view},
+          ...(['DRAFT', 'SENT', 'ACCEPTED'].includes(q.status)
+            ? [{label: 'Log follow-up', icon: <PhoneCall size={16} />, onClick: () => setFollowing(q)}]
+            : []),
           ...(['DRAFT', 'SENT'].includes(q.status)
             ? [{label: 'Edit', icon: <Pencil size={16} />, onClick: () => navigate({to: '/shop-admin/quotations/edit/$quotationId', params: {quotationId: q.id}})}]
             : []),
@@ -166,9 +241,33 @@ const QuotationListPage = () => {
               setPage(1);
             }}
             placeholder="Search number, customer or phone"
-          />
+          >
+            <select
+              value={followUp ?? ''}
+              onChange={(e) => {
+                setFollowUp((e.target.value || undefined) as FollowUpFilter | undefined);
+                setPage(1);
+              }}
+              title="Follow-up"
+              className="rounded-lg border border-ivory-300 bg-white px-3 py-1.5 text-xs text-espresso focus:border-burgundy focus:outline-none"
+            >
+              {FOLLOW_FILTERS.map((f) => (
+                <option key={f.label} value={f.value ?? ''}>
+                  {f.label}
+                  {f.value === 'overdue' && fu.overdue ? ` (${fu.overdue})` : ''}
+                  {f.value === 'today' && fu.today ? ` (${fu.today})` : ''}
+                  {f.value === 'upcoming' && fu.upcoming ? ` (${fu.upcoming})` : ''}
+                  {f.value === 'due' && fu.overdue + fu.today ? ` (${fu.overdue + fu.today})` : ''}
+                </option>
+              ))}
+            </select>
+          </ListToolbar>
         }
       />
+
+      {following && (
+        <FollowUpDialog open quotation={following} onClose={() => setFollowing(null)} />
+      )}
 
       <ConfirmDialog
         open={!!toDelete}

@@ -7,6 +7,7 @@ import {
 import {SupplierProfile} from '@/lib/api/supplierPayment';
 import {Plus, CheckCircle2} from 'lucide-react';
 import toast from 'react-hot-toast';
+import SupplierHistoryDrawer from '@/components/Supplier/SupplierHistoryDrawer';
 
 const inr = (n?: number | null) =>
   n === undefined || n === null
@@ -21,6 +22,7 @@ export default function BranchSuppliersPage() {
   const suppliers = data?.items || [];
 
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierProfile | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
 
   const activeSupplier =
     selectedSupplier ||
@@ -165,7 +167,17 @@ export default function BranchSuppliersPage() {
                         }`}
                       >
                         <td className="py-3 pl-3 pr-2">
-                          <p className="font-serif font-medium text-espresso">{s.name}</p>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistoryId(s.id);
+                            }}
+                            className="font-serif font-medium text-espresso underline-offset-2 hover:underline"
+                            title="Purchase history & report"
+                          >
+                            {s.name}
+                          </button>
                           <p className="text-[11px] text-on-surface-variant">
                             {s.contactPerson} {s.phone ? `· ${s.phone}` : ''}
                           </p>
@@ -331,6 +343,7 @@ export default function BranchSuppliersPage() {
           </div>
         </div>
       </div>
+      <SupplierHistoryDrawer panel="branch-admin" supplierId={historyId} onClose={() => setHistoryId(null)} />
     </div>
   );
 }

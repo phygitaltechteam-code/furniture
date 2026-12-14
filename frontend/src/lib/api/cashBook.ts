@@ -8,8 +8,8 @@ import {
 
 type Res<T> = {statusCode: number; data: T; message: string};
 
-export const getCashBook = (panel: string, date?: string) =>
-  api.get(`/${panel}/cash-book`, {params: date ? {date} : {}}).then((res: any) => res as Res<CashBookDay>);
+export const getCashBook = (panel: string, date?: string, sessionId?: string) =>
+  api.get(`/${panel}/cash-book`, {params: {...(date ? {date} : {}), ...(sessionId ? {sessionId} : {})}}).then((res: any) => res as Res<CashBookDay>);
 
 export const addCashEntry = (panel: string, data: CashEntryPayload) =>
   api.post(`/${panel}/cash-book/entries`, data).then((res: any) => res as Res<unknown>);

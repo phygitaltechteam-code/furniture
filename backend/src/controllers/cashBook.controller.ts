@@ -7,8 +7,8 @@ import {ok, shopOf} from './scope';
 /* Cash book & day close of the shop counter */
 
 const getDay = catchAsync(async (req, res) => {
-    const {date} = v.dayQuerySchema.parse(req.query);
-    return ok(res, await cashBookService.getDay(shopOf(req), date), 'Cash book fetched successfully');
+    const {date, sessionId} = v.dayQuerySchema.parse(req.query);
+    return ok(res, await cashBookService.getDay(shopOf(req), date, sessionId), 'Cash book fetched successfully');
 });
 
 const addEntry = catchAsync(async (req, res) => {
@@ -41,7 +41,7 @@ const closeDay = catchAsync(async (req, res) => {
         {action: 'cash.dayClose', module: 'billing'},
         async () => ({after: await cashBookService.closeDay(scope, req.user.id, data)}),
     );
-    return ok(res, after, "Day closed. Today's bills are locked.");
+    return ok(res, after, `Shift closed by ${data.closedByName}`);
 });
 
 export default {getDay, addEntry, bankDeposit, closeDay};

@@ -105,12 +105,14 @@ const ITEM_INCLUDE = {
             variantSku: true,
             variantName: true,
             finish: true,
-
+            weightKg: true,
             product: {
                 select: {
                     id: true,
                     name: true,
                     sku: true,
+                    buyByWeight: true,
+                    weightKg: true,
                     images: {where: {isMain: true}, take: 1, select: {url: true}},
                 },
             },
@@ -301,6 +303,32 @@ class BillService {
         }
     }
 
+    /**
+     * The company's billing switches (Phase 4): with discounts off a bill has
+     * no bill or line discount; with credit off a confirmed bill is paid in
+     * full. `previousDue` is what the bill already owed (edits never add more).
+     */
+    private async assertBillingRules(
+        companyId: string,
+        data: {discount?: number; items?: Array<{discount?: number}>},
+        balanceDue: number,
+        confirmed: boolean,
+        previousDue = 0,
+    ) {
+        const rules = await companySettingsService.get(companyId);
+        const discounted =
+            (data.discount ?? 0) > 0 || (data.items ?? []).some((i) => (i.discount ?? 0) > 0);
+        if (!rules.allowBillDiscount && discounted) {
+            throw new ApiError(httpStatus.BAD_REQUEST, 'Discounts are turned off for billing in this company');
+        }
+        if (!rules.allowCreditSales && confirmed && round2(balanceDue - previousDue) > 0.009) {
+            throw new ApiError(
+                httpStatus.BAD_REQUEST,
+                'Credit is turned off: take the full amount by cash, UPI or card',
+            );
+        }
+    }
+
     /** The salesman must be a live user of the shop's company */
     private async assertSalesman(tx: Tx, companyId: string, salesmanId: string) {
         const found = await tx.user.count({where: {id: salesmanId, companyId, deletedAt: null}});
@@ -366,7 +394,12 @@ class BillService {
         let taxAmount = 0;
         const lines = data.items.map((item) => {
             const v = variants.get(item.variantId)!;
-            const net = round2(item.quantity * item.unitCost);
+            // Bought by weight: the line costs kg x rate, spread over the pieces received
+            const byWeight = item.weightKg !== undefined && item.ratePerKg !== undefined;
+            const net = byWeight
+                ? round2(item.weightKg! * item.ratePerKg!)
+                : round2(item.quantity * item.unitCost);
+            const unitCost = byWeight ? round2(net / item.quantity) : item.unitCost;
             const tax = round2((net * item.taxRate) / 100);
             subtotal += net;
             taxAmount += tax;
@@ -374,7 +407,9 @@ class BillService {
                 productId: v.productId,
                 variantId: v.id,
                 quantity: item.quantity,
-                unitCost: item.unitCost,
+                unitCost,
+                weightKg: byWeight ? item.weightKg! : null,
+                ratePerKg: byWeight ? item.ratePerKg! : null,
                 taxRate: item.taxRate,
                 hsnCode: v.product.hsnCode,
                 totalCost: round2(net + tax),
@@ -920,6 +955,12 @@ class BillService {
                         name: data.customerName,
                         phone: data.customerPhone,
                     });
+                    await this.assertBillingRules(
+                        shop.companyId,
+                        data,
+                        settled.balanceDue,
+                        status === BillStatus.CONFIRMED,
+                    );
                     if (data.salesmanId) {
                         await this.assertSalesman(tx, shop.companyId, data.salesmanId);
                     }
@@ -940,7 +981,7 @@ class BillService {
                                 shopId: shop.id,
                                 status: {in: ['DRAFT', 'SENT', 'ACCEPTED']},
                             },
-                            data: {status: 'CONVERTED'},
+                            data: {status: 'CONVERTED', nextFollowUpAt: null},
                         });
                         if (!count) {
                             throw new ApiError(
@@ -1093,6 +1134,13 @@ class BillService {
                 name: data.customerName,
                 phone: data.customerPhone,
             });
+            await this.assertBillingRules(
+                scope.companyId,
+                data,
+                settled.balanceDue,
+                before.status === BillStatus.CONFIRMED,
+                before.balanceDue,
+            );
             if (data.salesmanId && data.salesmanId !== before.salesmanId) {
                 await this.assertSalesman(tx, scope.companyId, data.salesmanId);
             }
@@ -1151,6 +1199,7 @@ class BillService {
                 data: {status: BillStatus.CONFIRMED},
                 include: {items: true},
             });
+            await this.assertBillingRules(bill.companyId, {}, bill.balanceDue, true);
             await this.assertCreditLimit(tx, bill.shopId, bill.customerPhone, bill.balanceDue);
             await this.post(tx, 'SALES', bill, [], bill.items, 'confirmed', actorId);
             await syncCustomerFromBill(tx, null, bill);
@@ -1527,6 +1576,7 @@ class BillService {
                 creditDays: true,
                 gstin: true,
                 businessName: true,
+                address: true,
             },
             orderBy: {updatedAt: 'desc'},
             take: 10,
@@ -1539,6 +1589,7 @@ class BillService {
             creditDays: c.creditDays,
             gstin: c.gstin,
             businessName: c.businessName,
+            address: c.address,
         }));
         if (result.length >= 10) return result;
 
@@ -1581,6 +1632,7 @@ class BillService {
                 creditDays: defaultCreditDays,
                 gstin: null,
                 businessName: null,
+                address: null,
             });
         }
         return result;

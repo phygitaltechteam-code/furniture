@@ -1,7 +1,8 @@
 import {useState} from 'react';
 import {createFileRoute, Link} from '@tanstack/react-router';
 import {Hammer, Ruler, ShieldCheck, Truck} from 'lucide-react';
-import {useHome} from '@/lib/queries';
+import {useHome, useRecommendations} from '@/lib/queries';
+import {clearRecent, useRecentIds} from '@/lib/recent';
 import {inr} from '@/lib/format';
 import {ProductGrid} from '@/components/ProductCard';
 import {btn, ErrorBox, ProductVisual, SectionTitle, Spinner} from '@/components/ui';
@@ -30,6 +31,9 @@ const TABS: {key: Tab; label: string}[] = [
 function HomePage() {
   const {data, isLoading, error, refetch} = useHome();
   const [tab, setTab] = useState<Tab>('bestsellers');
+  // From the products this browser looked at (Phase 5)
+  const recentIds = useRecentIds();
+  const {data: forYou} = useRecommendations(recentIds);
 
   if (isLoading) return <Spinner />;
   if (error || !data) return <ErrorBox message={errorMessage(error)} retry={() => refetch()} />;
@@ -142,6 +146,27 @@ function HomePage() {
           <p className="py-10 text-center text-sm text-ink-soft">Nothing here yet.</p>
         )}
       </section>
+
+      {!!forYou?.picked.length && (
+        <section>
+          <SectionTitle title="Picked for you" sub="Based on what you looked at" />
+          <ProductGrid items={forYou.picked.slice(0, 8)} />
+        </section>
+      )}
+
+      {!!forYou?.viewed.length && (
+        <section>
+          <SectionTitle
+            title="Recently viewed"
+            action={
+              <button onClick={clearRecent} className="text-sm font-semibold text-ink-soft hover:text-brand">
+                Clear
+              </button>
+            }
+          />
+          <ProductGrid items={forYou.viewed.slice(0, 4)} />
+        </section>
+      )}
 
       {/* Coupons */}
       {data.coupons.length > 0 && (

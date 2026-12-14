@@ -23,6 +23,10 @@ export type ProductCard = {
   badge: 'OUT_OF_STOCK' | 'BESTSELLER' | 'LIMITED' | 'NEW' | null;
   isCustomizable: boolean;
   warrantyMonths: number | null;
+  installationAvailable?: boolean;
+  assemblyRequired?: boolean;
+  /** Longest side in cm, when the product has its size */
+  maxSideCm?: number | null;
   createdAt: string;
   shop: {name: string; city: string};
 };
@@ -39,6 +43,9 @@ export type ProductList = {
     rooms: Facet[];
     materials: Facet[];
     finishes: Facet[];
+    sizes?: Facet[];
+    cities?: Facet[];
+    ratings?: {value: number; count: number}[];
     price: {min: number; max: number};
   };
 };
@@ -97,6 +104,10 @@ export type ProductDetail = {
   rating: {avg: number; count: number; distribution: {star: number; count: number}[]};
   reviews: Review[];
   similar: ProductCard[];
+  /** Other furniture for the same room */
+  goesWith?: ProductCard[];
+  /** Bought in the same order or bill */
+  boughtTogether?: ProductCard[];
 };
 
 export type Coupon = {

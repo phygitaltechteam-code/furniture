@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import {Request} from 'express';
 import httpStatus from 'http-status';
 import {auditService, shopProductService} from '@services/index';
+import productAiService from '../services/productAi.service';
 import {catchAsync, ApiError, ApiResponse} from '@utils/index';
 import {shopProductValidation as v} from '@validations/index';
 import {storeUpload} from '../utils/fileStore';
@@ -45,7 +46,7 @@ const getProduct = catchAsync(async (req, res) => {
  * tags) come as JSON arrays or repeated keys, switches as "true"/"false".
  * JSON bodies pass through unchanged.
  */
-const LIST_FIELDS = ['variants', 'specifications', 'tags'];
+const LIST_FIELDS = ['variants', 'specifications', 'tags', 'barcodeParts'];
 const BOOL_FIELDS = ['assemblyRequired', 'installationAvailable', 'isCustomizable'];
 const fromForm = (body: Record<string, unknown>) => {
     const out: Record<string, unknown> = {...body};
@@ -102,7 +103,7 @@ const updateProduct = catchAsync(async (req, res) => {
     const {after} = await auditService.track(
         req,
         {action: 'product.update', module: 'catalog', targetId: id},
-        () => shopProductService.update(scope, id, data),
+        () => shopProductService.update(scope, id, data, req.user.id),
     );
     return ok(res, after, 'Product updated successfully');
 });
@@ -114,6 +115,23 @@ const deleteProduct = catchAsync(async (req, res) => {
         shopProductService.delete(scope, id),
     );
     return ok(res, {}, 'Product deleted successfully');
+});
+
+// ---- AI fill and barcodes ----
+
+/** Whether "Fill from photo" can be offered (the API key is set) */
+const aiFillStatus = catchAsync(async (_req, res) => ok(res, {enabled: productAiService.enabled}, 'AI fill status'));
+
+/** One product photo -> suggested form fields (nothing is saved) */
+const aiFill = catchAsync(async (req, res) => {
+    const {companyId} = shopOf(req);
+    if (!req.file) throw new ApiError(httpStatus.BAD_REQUEST, 'Choose a product photo');
+    return ok(res, await productAiService.fromPhoto(companyId, req.file), 'Details read from the photo');
+});
+
+const previewBarcodes = catchAsync(async (req, res) => {
+    const data = v.barcodePreviewSchema.parse(req.body);
+    return ok(res, await shopProductService.previewBarcodes(shopOf(req), data), 'Barcodes ready');
 });
 
 // ---- Images ----
@@ -154,6 +172,9 @@ export default {
     createProduct,
     updateProduct,
     deleteProduct,
+    aiFillStatus,
+    aiFill,
+    previewBarcodes,
     uploadImages,
     updateImage,
     deleteImage,

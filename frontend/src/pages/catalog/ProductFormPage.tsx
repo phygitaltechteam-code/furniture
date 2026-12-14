@@ -77,6 +77,7 @@ const fromProduct = (p: Product): ProductValues => ({
     sellingPrice: v.sellingPrice ?? '',
     wholesalePrice: v.wholesalePrice ?? '',
     isActive: v.isActive,
+    openingStock: '',
     available: v.available,
   })),
 });

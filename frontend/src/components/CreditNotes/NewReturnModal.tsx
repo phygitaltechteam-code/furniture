@@ -12,7 +12,6 @@ import {
   ReturnSettlement,
   ReturnStockTo,
   SETTLEMENT_LABEL,
-  STOCK_TO_LABEL,
 } from '@/types/creditNote';
 import {getErrorMessage} from '@/utils/axios';
 import {useCompanyRules} from '@/lib/react-query/queriesAndMutations/companySettings';
@@ -24,6 +23,12 @@ const inputCls =
 const labelCls = 'block text-label-caps uppercase text-outline';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const chip = (active: boolean) =>
+  `rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+    active
+      ? 'border-burgundy bg-burgundy text-white'
+      : 'border-ivory-300 bg-white text-espresso hover:bg-ivory-100'
+  }`;
 
 type Props = {
   open: boolean;
@@ -41,7 +46,7 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState<ReturnReason>('DEFECTIVE');
   const [reasonNote, setReasonNote] = useState('');
-  const [settlement, setSettlement] = useState<ReturnSettlement>('EXCHANGE');
+  const [settlement, setSettlement] = useState<ReturnSettlement>('REFUND');
   const [refundMode, setRefundMode] = useState<RefundMode>('CASH');
   const [stockTo, setStockTo] = useState<ReturnStockTo>('RESTOCK');
   const [formError, setFormError] = useState('');
@@ -49,7 +54,12 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
   const {data: bill, error, isFetching} = useReturnableBill(lookup);
   const create = useCreateCreditNote();
   // The company's refund limit (P4-08); the server decides in the end
-  const APPROVAL_LIMIT = useCompanyRules('shop-admin').data?.refundApprovalLimit ?? 2000;
+  const rules = useCompanyRules('shop-admin').data;
+  const APPROVAL_LIMIT = rules?.refundApprovalLimit ?? 2000;
+  // "Take off what they owe" only makes sense where bills can be on credit
+  const settlements = (Object.keys(SETTLEMENT_LABEL) as ReturnSettlement[]).filter(
+    (k) => k !== 'ADJUST_DUE' || rules?.allowCreditSales,
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +68,7 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
     setQty({});
     setReason('DEFECTIVE');
     setReasonNote('');
-    setSettlement('EXCHANGE');
+    setSettlement('REFUND');
     setRefundMode('CASH');
     setStockTo('RESTOCK');
     setFormError('');
@@ -184,7 +194,18 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
                     <th className="py-2 text-left">Item</th>
                     <th className="py-2 text-right">Sold</th>
                     <th className="py-2 text-right">Returned</th>
-                    <th className="py-2 text-right">Return now</th>
+                    <th className="py-2 text-right">
+                      Return now{' '}
+                      <button
+                        type="button"
+                        className="ml-1 normal-case text-burgundy hover:underline"
+                        onClick={() =>
+                          setQty(Object.fromEntries(bill.items.map((l) => [l.id, l.returnable])))
+                        }
+                      >
+                        (all)
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ivory-200">
@@ -228,6 +249,38 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
                 </tbody>
               </table>
 
+              {/* What the customer gets back: one tap */}
+              <div>
+                <span className={labelCls}>Customer gets</span>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {settlements.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setSettlement(k)}
+                      className={chip(settlement === k)}
+                    >
+                      {SETTLEMENT_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
+                {isRefund && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-outline">Paid back by</span>
+                    {(Object.keys(REFUND_MODE_LABEL) as RefundMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setRefundMode(m)}
+                        className={chip(refundMode === m)}
+                      >
+                        {REFUND_MODE_LABEL[m]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>
                   <span className={labelCls}>Reason</span>
@@ -237,7 +290,8 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
                     onChange={(e) => {
                       const next = e.target.value as ReturnReason;
                       setReason(next);
-                      if (next === 'DEFECTIVE') setStockTo('DAMAGED');
+                      // A faulty piece cannot be sold again
+                      setStockTo(next === 'DEFECTIVE' ? 'DAMAGED' : 'RESTOCK');
                     }}
                   >
                     {(Object.keys(REASON_LABEL) as ReturnReason[]).map((r) => (
@@ -247,72 +301,27 @@ export default function NewReturnModal({open, onClose, billNumber}: Props) {
                     ))}
                   </select>
                 </label>
-                <label>
-                  <span className={labelCls}>Customer wants</span>
-                  <select
+                <label className="block">
+                  <span className={labelCls}>Note (optional)</span>
+                  <input
                     className={inputCls}
-                    value={settlement}
-                    onChange={(e) =>
-                      setSettlement(e.target.value as ReturnSettlement)
-                    }
-                  >
-                    {(Object.keys(SETTLEMENT_LABEL) as ReturnSettlement[]).map(
-                      (s) => (
-                        <option key={s} value={s}>
-                          {SETTLEMENT_LABEL[s]}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-                {isRefund && (
-                  <label>
-                    <span className={labelCls}>Refund paid by</span>
-                    <select
-                      className={inputCls}
-                      value={refundMode}
-                      onChange={(e) =>
-                        setRefundMode(e.target.value as RefundMode)
-                      }
-                    >
-                      {(Object.keys(REFUND_MODE_LABEL) as RefundMode[]).map(
-                        (m) => (
-                          <option key={m} value={m}>
-                            {REFUND_MODE_LABEL[m]}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  <span className={labelCls}>Returned stock goes to</span>
-                  <select
-                    className={inputCls}
-                    value={stockTo}
-                    onChange={(e) =>
-                      setStockTo(e.target.value as ReturnStockTo)
-                    }
-                  >
-                    {(Object.keys(STOCK_TO_LABEL) as ReturnStockTo[]).map(
-                      (k) => (
-                        <option key={k} value={k}>
-                          {STOCK_TO_LABEL[k]}
-                        </option>
-                      ),
-                    )}
-                  </select>
+                    value={reasonNote}
+                    maxLength={500}
+                    placeholder="e.g. leg broken"
+                    onChange={(e) => setReasonNote(e.target.value)}
+                  />
                 </label>
               </div>
-              <label className="block">
-                <span className={labelCls}>Reason note</span>
+              <label className="flex items-center gap-2 text-body-sm text-espresso">
                 <input
-                  className={inputCls}
-                  value={reasonNote}
-                  maxLength={500}
-                  placeholder="e.g. lining torn"
-                  onChange={(e) => setReasonNote(e.target.value)}
+                  type="checkbox"
+                  checked={stockTo === 'RESTOCK'}
+                  onChange={(e) => setStockTo(e.target.checked ? 'RESTOCK' : 'DAMAGED')}
                 />
+                Put the items back in stock for sale
+                <span className="text-xs text-outline">
+                  (untick for damaged pieces: they go back to the supplier)
+                </span>
               </label>
 
               <div className="flex items-center justify-between border-t border-ivory-300 pt-3">

@@ -4,9 +4,9 @@ import {
   GenericInputField,
   GenericSwitch,
   GenericTable,
-  GenericTextArea,
 } from '@/components/Forms';
 import ListToolbar from '@/components/Org/ListToolbar';
+import {statsColumns, useCategoryStats} from '@/components/Master/CategoryStats';
 import {PageHeader, StatusBadge} from '@/components/ui';
 import FormDialog from '@/components/ui/FormDialog';
 import ViewDetailsDialog from '@/components/ui/ViewDetailsDialog';
@@ -36,12 +36,6 @@ import {z} from 'zod';
 
 const schema = z.object({
   name: field({label: 'Category Name', kind: 'text', max: 60}),
-  description: field({
-    label: 'Description',
-    kind: 'text',
-    max: 500,
-    required: false,
-  }),
   displayOrder: field({
     label: 'Display Order',
     kind: 'displayOrder',
@@ -54,7 +48,6 @@ type FormValues = z.infer<typeof schema>;
 
 const EMPTY: FormValues = {
   name: '',
-  description: '',
   displayOrder: 0,
   isActive: true,
 };
@@ -70,6 +63,7 @@ const CategoryMaster = () => {
   const {data: me} = useCurrentUser();
   const owner = me?.role === 'ADMIN';
   const list = useListState();
+  const stats = useCategoryStats('categories');
   const {data, isPending, isError, error, refetch, isFetching} =
     useMasterCategories({
       ...list.params,
@@ -95,7 +89,6 @@ const CategoryMaster = () => {
         ? EMPTY
         : {
             name: c.name,
-            description: c.description ?? '',
             displayOrder: c.displayOrder,
             isActive: c.isActive,
           },
@@ -131,16 +124,6 @@ const CategoryMaster = () => {
       ),
     },
     {
-      header: 'Description',
-      key: 'description',
-      hideBelow: 'md',
-      render: (c) => (
-        <span className="line-clamp-1 text-on-surface-variant">
-          {c.description || '–'}
-        </span>
-      ),
-    },
-    {
       header: 'Subcategories',
       align: 'right',
       render: (c) => c.subcategoryCount ?? 0,
@@ -151,6 +134,7 @@ const CategoryMaster = () => {
       hideBelow: 'lg',
       render: (c) => c.productCount ?? 0,
     },
+    ...statsColumns<MasterCategory>(stats.byId),
     {
       header: 'Order',
       key: 'displayOrder',
@@ -252,7 +236,9 @@ const CategoryMaster = () => {
             searchText={list.searchText}
             onSearch={list.setSearchText}
             placeholder="Search category name or code"
-          />
+          >
+            {stats.rangePicker}
+          </ListToolbar>
         }
       />
 
@@ -281,13 +267,6 @@ const CategoryMaster = () => {
             kind="displayOrder"
             placeholder="0"
           />
-          <GenericTextArea
-            name="description"
-            label="Description"
-            rows={3}
-            maxLength={500}
-            placeholder="Brief description about this category..."
-          />
           <GenericSwitch
             name="isActive"
             label="Active Status"
@@ -314,11 +293,6 @@ const CategoryMaster = () => {
             {
               label: 'Created At',
               value: new Date(viewing.createdAt).toLocaleDateString(),
-            },
-            {
-              label: 'Description',
-              value: viewing.description,
-              fullWidth: true,
             },
           ]}
         />

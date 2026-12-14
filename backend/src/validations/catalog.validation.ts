@@ -52,6 +52,13 @@ const variantBody = z.object({
     sellingPrice: field({label: 'Variant Price', kind: 'price', required: false}),
     wholesalePrice: field({label: 'Variant Wholesale Price', kind: 'price', required: false}),
     isActive: z.boolean().default(true),
+    /** New variants only: pieces on hand in the product's branch (opening stock) */
+    openingStock: z.coerce
+        .number({invalid_type_error: 'Enter a valid Qty'})
+        .int('Qty must be a whole number')
+        .min(0, 'Qty cannot be negative')
+        .max(100_000, 'Qty can be at most 100000')
+        .default(0),
 });
 
 const productFields = {

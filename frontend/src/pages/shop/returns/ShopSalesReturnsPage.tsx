@@ -16,10 +16,8 @@ import {useState} from 'react';
 
 const TABS: {label: string; value: CreditNoteTab | undefined}[] = [
   {label: 'All', value: undefined},
-  {label: 'Waiting approval', value: 'NEEDS_APPROVAL'},
-  {label: 'Exchange', value: 'EXCHANGE'},
-  {label: 'Store credit', value: 'STORE_CREDIT'},
-  {label: 'Refunded', value: 'REFUNDED'},
+  {label: 'Waiting', value: 'NEEDS_APPROVAL'},
+  {label: 'Done', value: 'DONE'},
   {label: 'Rejected', value: 'REJECTED'},
 ];
 
@@ -48,8 +46,8 @@ export default function ShopSalesReturnsPage() {
         title="Sales returns"
         subtitle={
           isOwner
-            ? 'Take back items from a sales bill as an exchange, store credit or refund. Your refunds are approved at once; decide returns waiting for approval here.'
-            : 'Take back items from a sales bill as an exchange, store credit or refund. Cash refunds and large refunds need approval.'
+            ? 'Take back items from a sales bill: refund, exchange or store credit. Your returns are done at once.'
+            : 'Take back items from a sales bill: refund, exchange or store credit. Cash refunds and large refunds wait for the manager.'
         }
         actions={
           <button

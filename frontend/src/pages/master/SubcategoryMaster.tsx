@@ -5,9 +5,9 @@ import {
   GenericInputField,
   GenericSwitch,
   GenericTable,
-  GenericTextArea,
 } from '@/components/Forms';
 import ListToolbar from '@/components/Org/ListToolbar';
+import {statsColumns, useCategoryStats} from '@/components/Master/CategoryStats';
 import {PageHeader, StatusBadge} from '@/components/ui';
 import FormDialog from '@/components/ui/FormDialog';
 import ViewDetailsDialog from '@/components/ui/ViewDetailsDialog';
@@ -41,12 +41,6 @@ const schema = z.object({
   categoryId: z
     .string({required_error: 'Parent Category is required'})
     .min(1, 'Please select a parent category'),
-  description: field({
-    label: 'Description',
-    kind: 'text',
-    max: 500,
-    required: false,
-  }),
   displayOrder: field({
     label: 'Display Order',
     kind: 'displayOrder',
@@ -60,7 +54,6 @@ type FormValues = z.infer<typeof schema>;
 const EMPTY: FormValues = {
   name: '',
   categoryId: '',
-  description: '',
   displayOrder: 0,
   isActive: true,
 };
@@ -76,6 +69,7 @@ const SubcategoryMaster = () => {
   const {data: me} = useCurrentUser();
   const owner = me?.role === 'ADMIN';
   const list = useListState();
+  const stats = useCategoryStats('subcategories');
   // Fetch real categories from the backend
   const categoryOptionsQuery = useMasterCategoryOptions();
   const categories = categoryOptionsQuery.data ?? [];
@@ -118,7 +112,6 @@ const SubcategoryMaster = () => {
         : {
             name: s.name,
             categoryId: s.categoryId,
-            description: s.description ?? '',
             displayOrder: s.displayOrder,
             isActive: s.isActive,
           },
@@ -161,16 +154,7 @@ const SubcategoryMaster = () => {
         </span>
       ),
     },
-    {
-      header: 'Description',
-      key: 'description',
-      hideBelow: 'md',
-      render: (s) => (
-        <span className="line-clamp-1 text-on-surface-variant">
-          {s.description || '–'}
-        </span>
-      ),
-    },
+    ...statsColumns<MasterSubcategory>(stats.byId),
     {
       header: 'Order',
       key: 'displayOrder',
@@ -273,7 +257,9 @@ const SubcategoryMaster = () => {
               searchText={list.searchText}
               onSearch={list.setSearchText}
               placeholder="Search subcategory name or code"
-            />
+            >
+              {stats.rangePicker}
+            </ListToolbar>
             {/* Category filter pills if options exist */}
             {categoryOptions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 border-t border-ivory-200 pt-2 text-body-sm">
@@ -349,13 +335,6 @@ const SubcategoryMaster = () => {
             kind="displayOrder"
             placeholder="0"
           />
-          <GenericTextArea
-            name="description"
-            label="Description"
-            rows={3}
-            maxLength={500}
-            placeholder="Brief description about this subcategory..."
-          />
           <GenericSwitch
             name="isActive"
             label="Active Status"
@@ -388,11 +367,6 @@ const SubcategoryMaster = () => {
             {
               label: 'Created At',
               value: new Date(viewing.createdAt).toLocaleDateString(),
-            },
-            {
-              label: 'Description',
-              value: viewing.description,
-              fullWidth: true,
             },
           ]}
         />

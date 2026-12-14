@@ -58,6 +58,25 @@ export const productQuerySchema = z.object({
         .enum(['true', 'false'])
         .optional()
         .transform((v) => v === 'true'),
+    // ---- More filters (Phase 5) ----
+    /** Configurations: "3 Seater", "Queen", "6 Door" */
+    size: csv,
+    /** Ships from these cities (the branch's city) */
+    city: csv,
+    /** Average rating at least this (1 to 5) */
+    minRating: z.coerce.number().min(1).max(5).optional(),
+    /** Fits in the space: the longest side at most this many cm */
+    maxLength: z.coerce.number().min(10).max(1000).optional(),
+    /** Warranty of at least this many months */
+    minWarranty: z.coerce.number().int().min(1).max(240).optional(),
+    installation: z
+        .enum(['true', 'false'])
+        .optional()
+        .transform((v) => v === 'true'),
+    noAssembly: z
+        .enum(['true', 'false'])
+        .optional()
+        .transform((v) => v === 'true'),
     sort: z.enum(SORTS).default('popular'),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(60).default(20),
@@ -87,6 +106,11 @@ const CARD_SELECT = {
     tags: true,
     createdAt: true,
     companyId: true,
+    lengthCm: true,
+    widthCm: true,
+    heightCm: true,
+    installationAvailable: true,
+    assemblyRequired: true,
     brand: {select: {name: true}},
     category: {select: {name: true}},
     subcategory: {select: {name: true}},
@@ -197,6 +221,10 @@ class CatalogService {
             badge,
             isCustomizable: p.isCustomizable,
             warrantyMonths: p.warrantyMonths,
+            installationAvailable: p.installationAvailable,
+            assemblyRequired: p.assemblyRequired,
+            /** Longest side in cm (for "fits in my space"); null when not given */
+            maxSideCm: Math.max(p.lengthCm ?? 0, p.widthCm ?? 0) || null,
             createdAt: p.createdAt,
             shop: {name: p.shop!.branch.name, city: p.shop!.branch.city},
         };
@@ -236,13 +264,15 @@ class CatalogService {
 
     public async listProducts(query: ProductQuery) {
         const lc = (a: string[]) => a.map((s) => s.toLowerCase());
-        const [cats, subs, brands, rooms, materials, finishes] = [
+        const [cats, subs, brands, rooms, materials, finishes, sizes, cities] = [
             lc(query.category),
             lc(query.subcategory),
             lc(query.brand),
             lc(query.room),
             lc(query.material),
             lc(query.finish),
+            lc(query.size),
+            lc(query.city),
         ];
         // Words of the search; plurals match too ("sofas" -> "sofa", "chairs" -> "chair")
         const words = (query.q ?? '')
@@ -291,6 +321,13 @@ class CatalogService {
             (skip === 'price' ||
                 ((query.priceMin === undefined || c.price >= query.priceMin) &&
                     (query.priceMax === undefined || c.price <= query.priceMax))) &&
+            (skip === 'size' || !sizes.length || c.variantNames.some((v) => sizes.includes(v.toLowerCase()))) &&
+            (skip === 'city' || !cities.length || cities.includes(c.shop.city.toLowerCase())) &&
+            (skip === 'rating' || query.minRating === undefined || c.rating.avg >= query.minRating) &&
+            (query.maxLength === undefined || (c.maxSideCm !== null && c.maxSideCm <= query.maxLength)) &&
+            (query.minWarranty === undefined || (c.warrantyMonths ?? 0) >= query.minWarranty) &&
+            (!query.installation || c.installationAvailable) &&
+            (!query.noAssembly || !c.assemblyRequired) &&
             (query.minDiscount === undefined || c.discountPct >= query.minDiscount) &&
             (!query.inStock || c.inStock);
 
@@ -330,6 +367,13 @@ class CatalogService {
                 rooms: count('room', (c) => [c.room ?? '']).sort(byCount),
                 materials: count('material', (c) => [c.material ?? '']).sort(byCount),
                 finishes: count('finish', (c) => c.finishes).sort(byCount),
+                sizes: count('size', (c) => c.variantNames).sort(byCount),
+                cities: count('city', (c) => [c.shop.city]).sort(byCount),
+                // How many have at least 4★ / 3★ with the other filters on
+                ratings: [4, 3].map((r) => ({
+                    value: r,
+                    count: base.filter((x) => matches(x, 'rating') && x.rating.avg >= r).length,
+                })),
                 price: {
                     min: priceBase.length ? Math.floor(Math.min(...priceBase)) : 0,
                     max: priceBase.length ? Math.ceil(Math.max(...priceBase)) : 0,
@@ -448,6 +492,20 @@ class CatalogService {
             .sort((a, b) => Number(b.inStock) - Number(a.inStock) || b.sold - a.sold)
             .slice(0, 8);
 
+        // "Complete the room": other kinds of furniture for the same room
+        const goesWith = p.roomType
+            ? (
+                  await this.cards({
+                      id: {not: p.id},
+                      roomType: {equals: p.roomType, mode: 'insensitive'},
+                      ...(p.categoryId ? {NOT: {categoryId: p.categoryId}} : {}),
+                  })
+              )
+                  .sort((a, b) => Number(b.inStock) - Number(a.inStock) || b.sold - a.sold)
+                  .slice(0, 8)
+            : [];
+        const boughtTogether = await this.boughtWith(p.id, p.name);
+
         const price = variants.length ? Math.min(...variants.map((v) => v.price)) : p.sellingPrice || p.mrp;
         // The product's fixed rate, or its branch's GST price rule at the lowest price
         const taxRate = rateFor(await shopGstService.ruleOf(p.shopId!), p.taxRate, price);
@@ -511,7 +569,94 @@ class CatalogService {
                     (r.user.fullname.includes(' ') ? ` ${r.user.fullname.split(' ').pop()![0]}.` : ''),
             })),
             similar,
+            goesWith,
+            boughtTogether,
         };
+    }
+
+    /**
+     * Products bought in the same online order or shop bill as this one, most
+     * often first (the last 300 orders and bills that had it).
+     */
+    private async boughtWith(productId: string, name: string) {
+        const [orders, bills] = await Promise.all([
+            prisma.orderItem.findMany({
+                where: {productId, order: {status: {not: OrderStatus.CANCELLED}}},
+                select: {orderId: true},
+                orderBy: {order: {createdAt: 'desc'}},
+                take: 300,
+            }),
+            prisma.salesBillItem.findMany({
+                where: {productId, bill: {status: BillStatus.CONFIRMED, deletedAt: null}},
+                select: {billId: true},
+                orderBy: {bill: {billDate: 'desc'}},
+                take: 300,
+            }),
+        ]);
+        if (!orders.length && !bills.length) return [];
+        const [withOrders, withBills] = await Promise.all([
+            orders.length
+                ? prisma.orderItem.groupBy({
+                      by: ['productId'],
+                      where: {orderId: {in: orders.map((o) => o.orderId)}, productId: {not: productId}},
+                      _count: true,
+                  })
+                : [],
+            bills.length
+                ? prisma.salesBillItem.groupBy({
+                      by: ['productId'],
+                      where: {billId: {in: bills.map((b) => b.billId)}, productId: {not: productId}},
+                      _count: true,
+                  })
+                : [],
+        ]);
+        const times = new Map<string, number>();
+        for (const r of [...withOrders, ...withBills]) times.set(r.productId, (times.get(r.productId) ?? 0) + r._count);
+        const top = [...times.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20);
+        if (!top.length) return [];
+        const rank = new Map(top.map(([id], i) => [id, i]));
+        const cards = await this.cards({id: {in: top.map(([id]) => id)}});
+        // Another branch's copy of this same product is not a suggestion
+        return cards
+            .filter((c) => c.name.toLowerCase() !== name.toLowerCase())
+            .sort((a, b) => (rank.get(a.id) ?? 99) - (rank.get(b.id) ?? 99))
+            .slice(0, 6);
+    }
+
+    /**
+     * "Recently viewed" and "Picked for you" from the products a shopper
+     * looked at (kept in their browser): more from the same rooms and
+     * categories, best sellers first.
+     */
+    public async recommendations(ids: string[]) {
+        const viewedIds = [...new Set(ids)].filter((i) => /^[0-9a-f-]{36}$/i.test(i)).slice(0, 12);
+        if (!viewedIds.length) return {viewed: [], picked: []};
+        const viewedRows = await prisma.product.findMany({
+            where: {...LISTED, id: {in: viewedIds}},
+            select: {id: true, name: true, roomType: true, categoryId: true, subcategoryId: true},
+        });
+        const order = new Map(viewedIds.map((id, i) => [id, i]));
+        const viewed = (await this.cards({id: {in: viewedRows.map((v) => v.id)}})).sort(
+            (a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99),
+        );
+        const rooms = [...new Set(viewedRows.map((v) => v.roomType).filter(Boolean) as string[])];
+        const cats = [...new Set(viewedRows.map((v) => v.subcategoryId ?? v.categoryId).filter(Boolean) as string[])];
+        const names = new Set(viewedRows.map((v) => v.name.toLowerCase()));
+        const picked = (rooms.length || cats.length)
+            ? (
+                  await this.cards({
+                      id: {notIn: viewedIds},
+                      OR: [
+                          ...rooms.map((r) => ({roomType: {equals: r, mode: 'insensitive' as const}})),
+                          ...(cats.length ? [{subcategoryId: {in: cats}}, {categoryId: {in: cats}}] : []),
+                      ],
+                  })
+              )
+                  .filter((c) => !names.has(c.name.toLowerCase()))
+                  .sort((a, b) => Number(b.inStock) - Number(a.inStock) || b.sold - a.sold || b.rating.avg - a.rating.avg)
+                  .slice(0, 8)
+            : [];
+        return {viewed, picked};
     }
 
     public async suggest(q: string) {

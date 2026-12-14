@@ -52,6 +52,34 @@ const item = z
         }
     });
 
+/** A follow-up date: today or later; empty clears it */
+const followUpDate = z.preprocess(
+    (v) => {
+        if (v === undefined) return undefined;
+        if (v === null || v === '') return null;
+        const d = new Date(v as string);
+        return Number.isNaN(d.getTime()) ? v : d;
+    },
+    z
+        .date({invalid_type_error: 'Enter a valid follow-up date'})
+        .refine((d) => d.getTime() >= new Date().setHours(0, 0, 0, 0), 'Follow-up date cannot be in the past')
+        .nullable()
+        .optional(),
+);
+
+export const FOLLOW_UP_CHANNELS = ['CALL', 'WHATSAPP', 'VISIT', 'EMAIL', 'OTHER'] as const;
+export const FOLLOW_UP_OUTCOMES = ['INTERESTED', 'THINKING', 'NO_ANSWER', 'NOT_INTERESTED', 'OTHER'] as const;
+
+const followUpSchema = z.object({
+    channel: z.enum(FOLLOW_UP_CHANNELS, {errorMap: () => ({message: 'Choose how you followed up'})}).default('CALL'),
+    outcome: z.enum(FOLLOW_UP_OUTCOMES, {errorMap: () => ({message: 'Choose what the customer said'})}).default('THINKING'),
+    note: text('Note', 500),
+    /** The next follow-up; empty = no more follow-up planned */
+    nextFollowUpAt: followUpDate,
+    /** Optionally move the quote on at the same time */
+    status: z.preprocess(emptyToUndefined, z.enum(['SENT', 'ACCEPTED', 'REJECTED']).optional()),
+});
+
 const quotationBody = {
     customerName: field({label: 'Customer Name', kind: 'name'}),
     customerPhone: field({label: 'Customer Phone', kind: 'phone'}),
@@ -72,6 +100,8 @@ const quotationBody = {
             .refine((d) => d.getTime() >= new Date().setHours(0, 0, 0, 0), 'Valid Until cannot be in the past'),
     ),
     extraCharges: money('Delivery / Installation Charges').default(0),
+    /** When to call the customer next (optional) */
+    nextFollowUpAt: followUpDate,
     terms: text('Terms & Conditions', 2000),
     notes: text('Notes', 1000),
     items: z
@@ -91,8 +121,10 @@ const statusSchema = z.object({
 
 const listSchema = listQuerySchema(['createdAt', 'quoteDate', 'totalAmount', 'customerName'] as const, 'createdAt').extend({
     status: z.preprocess(emptyToUndefined, z.enum(QUOTATION_STATUSES).optional()),
+    /** due = today or earlier, overdue = before today, upcoming = after today */
+    followUp: z.preprocess(emptyToUndefined, z.enum(['due', 'overdue', 'today', 'upcoming']).optional()),
 });
 
 const idSchema = z.object({id: z.string().uuid('Invalid ID parameter')});
 
-export default {createQuotationSchema, updateQuotationSchema, statusSchema, listSchema, idSchema};
+export default {createQuotationSchema, updateQuotationSchema, statusSchema, listSchema, idSchema, followUpSchema};

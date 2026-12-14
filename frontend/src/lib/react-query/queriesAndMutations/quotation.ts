@@ -1,4 +1,5 @@
 import {
+  addQuotationFollowUp,
   deleteQuotation,
   getQuotation,
   getQuotationBillDraft,
@@ -7,6 +8,7 @@ import {
   saveQuotation,
   setQuotationStatus,
 } from '@/lib/api/quotation';
+import {FollowUpPayload} from '@/types/quotation';
 import {getErrorMessage} from '@/utils/axios';
 import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -65,6 +67,18 @@ export const useQuotationStatus = () => {
       refresh();
     },
     onError: (e) => toast.error(getErrorMessage(e, 'Could not change the status')),
+  });
+};
+
+export const useQuotationFollowUp = () => {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({id, ...body}: FollowUpPayload & {id: string}) => addQuotationFollowUp(id, body),
+    onSuccess: (res) => {
+      toast.success(res.message);
+      refresh();
+    },
+    onError: (e) => toast.error(getErrorMessage(e, 'Could not save the follow-up')),
   });
 };
 

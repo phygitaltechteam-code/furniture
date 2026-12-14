@@ -5,7 +5,8 @@ import {
   GenericSwitch,
   GenericTextArea,
 } from '@/components/Forms';
-import {FurnitureVariants, SpecificationsEditor} from '@/components/ShopProduct/FurnitureVariants';
+import AiPhotoFill from '@/components/ShopProduct/AiPhotoFill';
+import {FurnitureVariants, savedBarcodeParts, SpecificationsEditor} from '@/components/ShopProduct/FurnitureVariants';
 import {PendingImages, ShopProductImages} from '@/components/ShopProduct/ShopProductImages';
 import useProductMasters from '@/components/ShopProduct/useProductMasters';
 import {PageHeader} from '@/components/ui';
@@ -22,7 +23,7 @@ import {
   toShopProductBody,
   UNITS,
 } from '@/lib/validation/shopProductSchema';
-import {SHOP_PRODUCT_STATUSES, ShopProduct} from '@/types/shopProduct';
+import {BarcodePart, ShopProduct} from '@/types/shopProduct';
 import {getErrorMessage} from '@/utils/axios';
 import {AUTO_RATE} from '@/lib/api/gst';
 import {useGstRule} from '@/lib/react-query/queriesAndMutations/gst';
@@ -35,7 +36,6 @@ import {StockBadge} from './ShopProductList';
 
 // Fields a server error can be shown on (lists and nested rows go to the form error)
 const FIELDS = Object.keys(EMPTY_SHOP_PRODUCT).filter((f) => !['variants', 'specifications'].includes(f));
-const label = (v: string) => v.charAt(0) + v.slice(1).toLowerCase();
 
 const Form = ({product}: {product?: ShopProduct}) => {
   const navigate = useNavigate();
@@ -44,6 +44,7 @@ const Form = ({product}: {product?: ShopProduct}) => {
   const [formError, setFormError] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [barcodeParts, setBarcodeParts] = useState<BarcodePart[]>(savedBarcodeParts);
 
   const form = useForm<ShopProductValues>({
     resolver: zodResolver(shopProductSchema),
@@ -58,6 +59,7 @@ const Form = ({product}: {product?: ShopProduct}) => {
   } = form;
   const categoryId = watch('categoryId');
   const productKind = watch('productKind');
+  const buyByWeight = watch('buyByWeight');
   const forSale = productKind === 'FINISHED_GOOD';
   const masters = useProductMasters(categoryId);
 
@@ -70,6 +72,7 @@ const Form = ({product}: {product?: ShopProduct}) => {
       try {
         const res = await save.mutateAsync({
           ...toShopProductBody(shopProductSchema.parse(values), !product),
+          barcodeParts,
           ...(product ? {id: product.id} : {files}),
         });
         toDetail(res.data.id);
@@ -87,10 +90,13 @@ const Form = ({product}: {product?: ShopProduct}) => {
       <form onSubmit={submit} noValidate className="space-y-4">
         <FormError message={formError} />
         <div className="panel space-y-6 p-4 md:p-6">
-          <p className="rounded-md border border-brass/30 bg-brass-soft/60 px-3 py-2 text-sm text-espresso">
-            Fields marked <span className="font-semibold text-error">*</span> are required: name, description,
-            category, MRP, HSN code and at least one variant. Everything else can be added later.
-          </p>
+          {product ? (
+            <p className="rounded-md border border-brass/30 bg-brass-soft/60 px-3 py-2 text-sm text-espresso">
+              Fields marked <span className="font-semibold text-error">*</span> are required. Saved products are on sale straight away.
+            </p>
+          ) : (
+            <AiPhotoFill onPhoto={(file) => setFiles((f) => [file, ...f].slice(0, 8))} />
+          )}
 
           <FormGroup title="Product" description="What the customer sees, and whether it is sold or used in manufacturing.">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -156,12 +162,6 @@ const Form = ({product}: {product?: ShopProduct}) => {
                 maxLength={300}
                 className="sm:col-span-2 lg:col-span-4"
               />
-              <GenericDropdown
-                name="status"
-                label="Status"
-                hint="Draft: saved only. Published: on the online store."
-                options={SHOP_PRODUCT_STATUSES.map((s) => ({value: s, label: label(s)}))}
-              />
             </div>
           </FormGroup>
 
@@ -210,29 +210,41 @@ const Form = ({product}: {product?: ShopProduct}) => {
               <GenericInputField name="material" label="Material" kind="text" placeholder="Sheesham Wood" />
               <GenericInputField name="finish" label="Main Finish" kind="text" placeholder="Walnut" />
               <GenericInputField name="colour" label="Colour" kind="text" placeholder="Brown" />
+              <GenericInputField
+                name="rackNo"
+                label="Rack No"
+                kind="text"
+                placeholder="R-03 / Shelf B"
+                hint={product ? 'Fills sizes with a blank rack.' : 'Where it sits; a size can have its own.'}
+              />
             </div>
           </FormGroup>
 
           <FormGroup
-            title="Variants"
-            description="Each variant (configuration + finish) gets its own SKU, barcode and stock. Leave prices blank to use the product's prices."
+            title="Sizes & stock"
+            description="Each size + finish has its own barcode, prices, qty and rack. Blank prices use the product's prices."
           >
-            <FurnitureVariants isNew={!product} />
+            <FurnitureVariants
+              isNew={!product}
+              onPartsChange={setBarcodeParts}
+              stock={Object.fromEntries((product?.variants ?? []).map((v) => [v.id, {stock: v.stock ?? 0, rackNo: v.rackNo}]))}
+            />
             {product && (
               <div className="mt-4">
                 <p className="field-label">Stock now</p>
                 <StockBadge qty={product.stock} />
-                <p className="field-hint">Add stock with a purchase bill; correct it with a stock adjustment.</p>
+                <p className="field-hint">Qty of a new size is added as opening stock; change saved sizes with Adjust on the product page.</p>
               </div>
             )}
           </FormGroup>
 
-          <FormGroup title="Pricing & tax" description="MRP is the tag price. Selling and wholesale prices apply at the POS and online.">
+          <FormGroup title="Pricing & tax" description="Purchase price is your cost. MRP is the tag price; the selling price is charged at the POS.">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-              <GenericInputField name="mrp" label="MRP" kind="price" prefix="₹" required />
+              <GenericInputField name="purchasePrice" label="Purchase Price" kind="price" prefix="₹" hint="Your cost; used for profit reports" />
+              <GenericInputField name="franchisePrice" label="Franchise Price" kind="price" prefix="₹" hint="Charged to franchise outlets" />
               <GenericInputField name="sellingPrice" label="Selling Price" kind="price" prefix="₹" hint="Blank = same as MRP" />
+              <GenericInputField name="mrp" label="MRP" kind="price" prefix="₹" required />
               <GenericInputField name="wholesalePrice" label="Wholesale Price" kind="price" prefix="₹" hint="For dealers and bulk bills" />
-              <GenericInputField name="purchasePrice" label="Purchase Cost" kind="price" prefix="₹" hint="Used for profit reports" />
               <GenericDropdown
                 name="taxRate"
                 label="GST"
@@ -243,7 +255,24 @@ const Form = ({product}: {product?: ShopProduct}) => {
                 ]}
               />
               <GenericInputField name="hsnCode" label="HSN Code" kind="text" placeholder="9403" hint="Furniture 9401/9403, fans 8414" required />
-              <GenericDropdown name="unit" label="Unit" required options={UNITS.map((u) => ({value: u.value, label: u.label}))} />
+              <GenericDropdown name="unit" label="Selling unit" required options={UNITS.map((u) => ({value: u.value, label: u.label}))} />
+            </div>
+            <div className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="sm:col-span-2">
+                <GenericSwitch
+                  name="buyByWeight"
+                  label="Bought by weight (kg)"
+                  description="Supplier bills in kg (e.g. steel bartan); you sell by the piece. Purchase bills take kg and rate per kg."
+                />
+              </div>
+              <GenericInputField
+                name="weightKg"
+                label="Weight of one piece (kg)"
+                kind="price"
+                placeholder="1.25"
+                hint={buyByWeight ? 'Used to turn kg bought into pieces; sizes can have their own' : 'Optional; also shown to customers'}
+                required={buyByWeight}
+              />
             </div>
           </FormGroup>
 

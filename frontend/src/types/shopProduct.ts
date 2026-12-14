@@ -31,6 +31,42 @@ export interface ShopVariant {
   mrp: number | null;
   sellingPrice: number | null;
   wholesalePrice: number | null;
+  franchisePrice: number | null;
+  /** Weight of one piece of this size in kg; null = the product's */
+  weightKg?: number | null;
+  /** Detail only: size-wise stock and rack in the product's branch */
+  physicalQty?: number;
+  reservedQty?: number;
+  stock?: number;
+  threshold?: number;
+  rackNo?: string | null;
+}
+
+/** Parts a shop can build its barcodes from (see the backend barcode scheme) */
+export type BarcodePart = 'CAT' | 'SUB' | 'SEQ' | 'SIZE' | 'PRICE';
+
+/** Form fields Claude suggests from one product photo */
+export interface ProductSuggestion {
+  name: string;
+  shortDesc: string;
+  detailedDesc: string;
+  categoryId: string | null;
+  subcategoryId: string | null;
+  productType: string;
+  roomType: string | null;
+  material: string;
+  finish: string;
+  colour: string;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+  unit: string;
+  hsnCode: string;
+  tags: string[];
+  specifications: Specification[];
+  variants: {variantName: string; finish: string}[];
+  careInstructions: string;
+  assemblyRequired: boolean;
 }
 
 export interface ShopProduct {
@@ -54,6 +90,9 @@ export interface ShopProduct {
   sellingPrice: number;
   wholesalePrice: number;
   purchasePrice: number;
+  franchisePrice: number;
+  /** Detail only: the branch the size-wise stock is from */
+  branchId?: string | null;
   /** Fixed GST rate; null = the branch GST rule */
   taxRate: number | null;
   hsnCode: string | null;
@@ -75,6 +114,10 @@ export interface ShopProduct {
   warrantyMonths: number;
   warrantyTerms: string | null;
   unit: string;
+  /** Bought by kg, sold by the piece */
+  buyByWeight?: boolean;
+  /** Weight of one piece in kg */
+  weightKg?: number | null;
   careInstructions: string | null;
   images: ShopProductImage[];
   mainImage: string | null;

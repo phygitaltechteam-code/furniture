@@ -1,5 +1,5 @@
 import httpStatus from 'http-status';
-import {Prisma, ProductStatus, Role} from '@prisma/client';
+import {MovementType, Prisma, ProductStatus, Role, StockSourceType} from '@prisma/client';
 import {z} from 'zod';
 import prisma from '../client';
 import ApiError from '@utils/ApiError';
@@ -10,6 +10,9 @@ import categoryBrandService from './categoryBrand.service';
 import limitService from './limit.service';
 import {variantSuffix} from './shopProduct.service';
 import shopGstService from './shopGst.service';
+import inventoryService from './inventory.service';
+
+type Tx = Prisma.TransactionClient;
 
 type CreateProduct = z.infer<typeof catalogValidation.createProductSchema>;
 type UpdateProduct = z.infer<typeof catalogValidation.updateProductSchema>;
@@ -226,26 +229,61 @@ class ProductService {
                             variants: {
                                 create: variants.map((v) => {
                                     const variantSku = `${sku}-${variantSuffix(v.variantName, v.finish)}`;
+                                    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                                    const {openingStock, ...row} = v;
                                     return {
-                                        variantName: v.variantName,
-                                        finish: v.finish,
-                                        mrp: v.mrp,
-                                        sellingPrice: v.sellingPrice,
-                                        wholesalePrice: v.wholesalePrice,
-                                        isActive: v.isActive,
+                                        variantName: row.variantName,
+                                        finish: row.finish,
+                                        mrp: row.mrp,
+                                        sellingPrice: row.sellingPrice,
+                                        wholesalePrice: row.wholesalePrice,
+                                        isActive: row.isActive,
                                         variantSku,
                                         barcode: variantSku,
                                     };
                                 }),
                             },
                         },
-                        select: {id: true},
+                        select: {id: true, variants: {select: {id: true, variantSku: true}}},
+                    });
+                    await this.postOpeningStock(tx, {
+                        shopId,
+                        productId: made.id,
+                        sku,
+                        actorId: actor.id,
+                        rows: variants.map((v) => ({
+                            variantId: made.variants.find((m) => m.variantSku === `${sku}-${variantSuffix(v.variantName, v.finish)}`)?.id,
+                            quantity: v.openingStock,
+                        })),
                     });
                     return made;
                 }),
             'sku',
         );
         return this.get(actor, created.id);
+    }
+
+    /** Qty typed for new variants goes into the branch as opening stock */
+    private async postOpeningStock(
+        tx: Tx,
+        p: {shopId: string; productId: string; sku: string; actorId: string; rows: {variantId?: string; quantity: number}[]},
+    ) {
+        const rows = p.rows.filter((r): r is {variantId: string; quantity: number} => !!r.variantId && r.quantity > 0);
+        if (!rows.length) return;
+        const shop = await tx.shop.findUniqueOrThrow({where: {id: p.shopId}, select: {branchId: true}});
+        await inventoryService.applyStockChanges(tx, {
+            branchId: shop.branchId,
+            changes: rows.map((r) => ({
+                variantId: r.variantId,
+                productId: p.productId,
+                delta: r.quantity,
+                type: MovementType.ADJUSTMENT_INCREASE,
+            })),
+            reason: 'Opening stock',
+            reference: p.sku,
+            sourceType: StockSourceType.ADJUSTMENT,
+            performedById: p.actorId,
+        });
     }
 
     /**
@@ -337,6 +375,16 @@ class ProductService {
                             select: {id: true},
                         });
                         keep.add(created.id);
+                        const branchShop = newShopId ?? before.shopId;
+                        if (branchShop && v.openingStock > 0) {
+                            await this.postOpeningStock(tx, {
+                                shopId: branchShop,
+                                productId: id,
+                                sku: before.sku,
+                                actorId: actor.id,
+                                rows: [{variantId: created.id, quantity: v.openingStock}],
+                            });
+                        }
                     }
                 }
             }

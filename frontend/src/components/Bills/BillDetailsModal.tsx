@@ -15,7 +15,7 @@ type SnapshotLine = BillItem & {
 };
 
 // The spread keeps the server's shop / salesman / billType / customerGstin / payment references
-const printBill = (bill: Bill) =>
+export const printBill = (bill: Bill) =>
   printSalesBill({
     ...bill,
     items: ((bill.items ?? []) as SnapshotLine[]).map((i) => ({
@@ -63,12 +63,6 @@ export default function BillDetailsModal({
 }: Props) {
   const isPurchase = kind === 'purchase';
   const {data: bill, isPending} = useBill(panel, kind, billId);
-  // The stock ledger entries this bill produced (confirm / edits / cancel)
-  const {data: movements} = useStockMovements(panel, {
-    sourceType: isPurchase ? 'PURCHASE_BILL' : 'SALES_BILL',
-    sourceId: billId,
-    limit: 100,
-  });
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-espresso/60 p-3 backdrop-blur-sm sm:p-5">
@@ -113,7 +107,34 @@ export default function BillDetailsModal({
             Loading bill…
           </div>
         ) : (
-          <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
+          <div className="flex-1 overflow-y-auto px-6 py-4">
+            <BillDetailsBody panel={panel} kind={kind} bill={bill} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The bill itself: party, items, totals, payments, returns and stock movements */
+export function BillDetailsBody({
+  panel,
+  kind,
+  bill,
+}: {
+  panel: string;
+  kind: BillKind;
+  bill: Bill;
+}) {
+  const isPurchase = kind === 'purchase';
+  // The stock ledger entries this bill produced (confirm / edits / cancel)
+  const {data: movements} = useStockMovements(panel, {
+    sourceType: isPurchase ? 'PURCHASE_BILL' : 'SALES_BILL',
+    sourceId: bill.id,
+    limit: 100,
+  });
+  return (
+          <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 text-body-sm md:grid-cols-4">
               <div>
                 <p className="text-xs text-outline">
@@ -126,6 +147,11 @@ export default function BillDetailsModal({
                 <p className="text-xs text-outline">
                   {isPurchase ? bill.supplierPhone : bill.customerPhone}
                 </p>
+                {!isPurchase && bill.customerAddress && (
+                  <p className="mt-0.5 whitespace-pre-line text-xs text-outline">
+                    {bill.customerAddress}
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-outline">
@@ -217,9 +243,19 @@ export default function BillDetailsModal({
                     </td>
                     <td className="py-2 text-right font-semibold">
                       {i.quantity}
+                      {isPurchase && i.weightKg != null && (
+                        <span className="block text-[10px] font-normal text-outline">
+                          pcs · {i.weightKg} kg
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 text-right">
                       ₹{(isPurchase ? i.unitCost : i.unitPrice)?.toFixed(2)}
+                      {isPurchase && i.ratePerKg != null && (
+                        <span className="block text-[10px] text-outline">
+                          ₹{i.ratePerKg}/kg
+                        </span>
+                      )}
                       {!isPurchase && !!i.discount && (
                         <span className="block text-[10px] text-outline">
                           −₹{i.discount}
@@ -419,8 +455,5 @@ export default function BillDetailsModal({
               )}
             </div>
           </div>
-        )}
-      </div>
-    </div>
   );
 }

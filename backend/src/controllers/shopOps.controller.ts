@@ -40,11 +40,11 @@ const counter = {
 
     open: catchAsync(async (req, res) => {
         const scope = shopOf(req);
-        const {openingCash} = v.openCounterSchema.parse(req.body);
+        const {openingCash, shiftName, openedByName} = v.openCounterSchema.parse(req.body);
         const {after} = await auditService.track(
             req,
             {action: 'counter.open', module: 'billing'},
-            async () => ({after: await counterService.open(scope, req.user.id, openingCash)}),
+            async () => ({after: await counterService.open(scope, req.user.id, openingCash, {shiftName, openedByName})}),
         );
         return ok(res, after, 'Counter opened', httpStatus.CREATED);
     }),

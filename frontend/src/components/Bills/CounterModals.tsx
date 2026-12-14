@@ -22,6 +22,9 @@ export function OpenCounterModal({
   const open = useOpenCounter(panel);
   // Prefilled with the float kept at the last day close, when known
   const [cash, setCash] = useState<number | ''>(defaultCash ?? '');
+  // Shop logins are shared: the person opening types their own name
+  const [openedBy, setOpenedBy] = useState(() => localStorage.getItem('furnipro.counterPerson') ?? '');
+  const [shiftName, setShiftName] = useState(() => (new Date().getHours() < 14 ? 'Morning' : 'Evening'));
   const [error, setError] = useState('');
 
   const submit = async () => {
@@ -29,8 +32,10 @@ export function OpenCounterModal({
     const value = amountOf(cash);
     if (Number.isNaN(value) || value < 0)
       return setError('Enter the opening cash (0 or more).');
+    if (!openedBy.trim()) return setError('Enter who is opening the counter.');
     try {
-      await open.mutateAsync(value);
+      localStorage.setItem('furnipro.counterPerson', openedBy.trim());
+      await open.mutateAsync({openingCash: value, openedByName: openedBy.trim(), shiftName: shiftName.trim() || undefined});
       onClose();
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to open counter'));
@@ -66,6 +71,34 @@ export function OpenCounterModal({
           }
         />
       </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Opened by" htmlFor="counter-person" required>
+          <input
+            id="counter-person"
+            className="field-input"
+            maxLength={60}
+            value={openedBy}
+            onChange={(e) => setOpenedBy(e.target.value)}
+            placeholder="Your name"
+          />
+        </Field>
+        <Field label="Shift" htmlFor="counter-shift" hint="Open again after closing to start the next shift.">
+          <input
+            id="counter-shift"
+            className="field-input"
+            maxLength={30}
+            list="counter-shift-names"
+            value={shiftName}
+            onChange={(e) => setShiftName(e.target.value)}
+          />
+          <datalist id="counter-shift-names">
+            <option value="Morning" />
+            <option value="Afternoon" />
+            <option value="Evening" />
+            <option value="Night" />
+          </datalist>
+        </Field>
+      </div>
     </FormDialog>
   );
 }

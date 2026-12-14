@@ -10,6 +10,10 @@ export type CompanyRules = {
     lowStockDefault: number;
     defaultCreditDays: number;
     minMarginPct: number;
+    /** Discount on the POS / bill form (off: tag price only) */
+    allowBillDiscount: boolean;
+    /** Part-paid bills as customer credit (off: paid in full) */
+    allowCreditSales: boolean;
 };
 
 /** Used until a company saves its own (the values that were fixed in code before) */
@@ -19,6 +23,8 @@ export const DEFAULT_RULES: CompanyRules = {
     lowStockDefault: 5,
     defaultCreditDays: 15,
     minMarginPct: 25,
+    allowBillDiscount: true,
+    allowCreditSales: false,
 };
 
 // Settings are read on many requests; changes show within a few seconds on every server
@@ -37,14 +43,18 @@ class CompanySettingsService {
                   lowStockDefault: row.lowStockDefault,
                   defaultCreditDays: row.defaultCreditDays,
                   minMarginPct: row.minMarginPct,
+                  allowBillDiscount: row.allowBillDiscount,
+                  allowCreditSales: row.allowCreditSales,
               }
             : DEFAULT_RULES;
         cache.set(companyId, {at: Date.now(), rules});
         return rules;
     }
 
-    public async update(companyId: string, data: CompanyRules) {
+    /** Fields left out keep their saved value (the switches are saved on their own) */
+    public async update(companyId: string, patch: Partial<CompanyRules>) {
         const before = await this.get(companyId);
+        const data = {...before, ...patch};
         await prisma.companySettings.upsert({
             where: {companyId},
             create: {companyId, ...data},

@@ -38,6 +38,7 @@ const VariantEditor = ({
         sellingPrice: '',
         wholesalePrice: '',
         isActive: true,
+        openingStock: '',
       }),
     );
     setQuickName('');
@@ -55,7 +56,7 @@ const VariantEditor = ({
               <th className="pb-2 pr-2 font-semibold">Finish *</th>
               <th className="pb-2 pr-2 font-semibold">MRP</th>
               <th className="pb-2 pr-2 font-semibold">Price</th>
-              <th className="pb-2 pr-2 font-semibold">Stock</th>
+              <th className="pb-2 pr-2 font-semibold">Qty</th>
               <th className="pb-2 pr-2 font-semibold">On</th>
               <th className="pb-2" />
             </tr>
@@ -70,7 +71,8 @@ const VariantEditor = ({
                 err('variantName') ??
                 err('finish') ??
                 err('sellingPrice') ??
-                err('mrp');
+                err('mrp') ??
+                err('openingStock');
               return (
                 <tr key={row.id} className="align-top">
                   <td className="pb-2 pr-2">
@@ -117,8 +119,26 @@ const VariantEditor = ({
                       className={cell}
                     />
                   </td>
-                  <td className="pb-2 pr-2 pt-2 text-body-sm text-outline">
-                    {row.available ?? '–'}
+                  <td className="w-24 pb-2 pr-2">
+                    {getValues(`variants.${i}.id`) ? (
+                      // Saved variant: stock changes through bills and adjustments
+                      <span
+                        className="block pt-2 text-body-sm text-outline"
+                        title="In stock now"
+                      >
+                        {row.available ?? '–'}
+                      </span>
+                    ) : (
+                      <input
+                        {...register(`variants.${i}.openingStock`)}
+                        disabled={disabled}
+                        inputMode="numeric"
+                        aria-label={`Variant ${i + 1} qty`}
+                        aria-invalid={!!err('openingStock')}
+                        placeholder="0"
+                        className={cell}
+                      />
+                    )}
                   </td>
                   <td className="pb-2 pr-2 pt-2">
                     <input
@@ -167,6 +187,7 @@ const VariantEditor = ({
                 sellingPrice: '',
                 wholesalePrice: '',
                 isActive: true,
+                openingStock: '',
               })
             }
             className="btn-text"

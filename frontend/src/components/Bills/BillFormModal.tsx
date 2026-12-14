@@ -41,7 +41,17 @@ type Line = {
   rate: number | '';
   discount: number | '';
   taxRate: number;
+  /** Purchase, bought by weight: total kg and rate per kg (cost per piece is worked out) */
+  byWeight: boolean;
+  /** Weight of one piece; used to turn kg into pieces */
+  pieceKg: number | null;
+  kg: number | '';
+  ratePerKg: number | '';
 };
+
+/** Pieces in a weight, at least 1 */
+const piecesIn = (kg: number, pieceKg: number | null) =>
+  pieceKg && kg > 0 ? Math.max(1, Math.round(kg / pieceKg)) : null;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 // The shop's calendar day (toISOString would give the UTC day before 05:30 IST)
@@ -62,6 +72,12 @@ const fromBill = (bill: Bill, kind: BillKind): Line[] =>
     rate: (kind === 'purchase' ? i.unitCost : i.unitPrice) ?? 0,
     discount: i.discount ?? 0,
     taxRate: i.taxRate ?? 0,
+    byWeight:
+      kind === 'purchase' &&
+      (i.weightKg != null || !!i.variant?.product.buyByWeight),
+    pieceKg: i.variant?.weightKg ?? i.variant?.product.weightKg ?? null,
+    kg: i.weightKg ?? '',
+    ratePerKg: i.ratePerKg ?? '',
   }));
 
 export default function BillFormModal({panel, kind, bill, onClose}: Props) {
@@ -182,6 +198,10 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
         discount: 0,
         // Purchase costs are before GST; selling prices include it (GST is taken out on the bill)
         taxRate: i.product?.taxRate ?? 0,
+        byWeight: isPurchase && !!i.product?.buyByWeight,
+        pieceKg: i.variant?.weightKg ?? null,
+        kg: '',
+        ratePerKg: '',
       },
     ]);
   };
@@ -193,11 +213,25 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
 
   const num = (v: string) => (v === '' ? '' : Math.max(0, Number(v)));
 
+  /** Line value before GST and bill discount (same as the server) */
+  const lineNet = (l: Line) =>
+    l.byWeight
+      ? round2((Number(l.kg) || 0) * (Number(l.ratePerKg) || 0))
+      : round2(
+          round2((Number(l.quantity) || 0) * (Number(l.rate) || 0)) -
+            (isPurchase ? 0 : Number(l.discount) || 0),
+        );
+
+  /** Kg typed: fill the pieces from the piece weight */
+  const setKg = (l: Line, v: string) => {
+    const kg = v === '' ? '' : Math.max(0, Number(v));
+    const pcs = piecesIn(Number(kg) || 0, l.pieceKg);
+    updateLine(l.variantId, {kg, ...(pcs ? {quantity: pcs} : {})});
+  };
+
   // Same arithmetic as the server (which recomputes and is the source of truth)
   const totals = useMemo(() => {
-    const nets = lines.map((l) =>
-      round2(round2((Number(l.quantity) || 0) * (Number(l.rate) || 0)) - (isPurchase ? 0 : Number(l.discount) || 0)),
-    );
+    const nets = lines.map(lineNet);
     const discount = Number(billDiscount) || 0;
     if (inclusive) {
       // Bill discount shared over the lines, GST taken out of each, total rounded to ₹1
@@ -260,7 +294,9 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
   for (const l of lines) {
     if (!Number.isInteger(Number(l.quantity)) || Number(l.quantity) < 1)
       errors.push(`Enter a whole quantity of at least 1 for ${l.productName}.`);
-    if (l.rate === '')
+    if (l.byWeight && (!(Number(l.kg) > 0) || l.ratePerKg === ''))
+      errors.push(`Enter the kg and rate per kg for ${l.productName}.`);
+    if (!l.byWeight && l.rate === '')
       errors.push(
         `Enter the ${isPurchase ? 'cost' : 'price'} for ${l.productName}.`,
       );
@@ -310,7 +346,13 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
         quantity: Number(l.quantity),
         taxRate: l.taxRate,
         ...(isPurchase
-          ? {unitCost: Number(l.rate)}
+          ? l.byWeight
+            ? {
+                weightKg: Number(l.kg),
+                ratePerKg: Number(l.ratePerKg),
+                unitCost: round2(lineNet(l) / (Number(l.quantity) || 1)),
+              }
+            : {unitCost: Number(l.rate)}
           : {unitPrice: Number(l.rate), discount: Number(l.discount) || 0}),
       })),
       ...(isEdit ? {version: bill!.version} : {status}),
@@ -632,9 +674,9 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
                   <tr>
                     <th className="py-2">Item</th>
                     <th className="py-2 text-center">In Stock</th>
-                    <th className="w-24 py-2">Qty</th>
+                    <th className="w-24 py-2">{isPurchase ? 'Pieces' : 'Qty'}</th>
                     <th className="w-28 py-2">
-                      {isPurchase ? 'Unit Cost' : 'Unit Price'}
+                      {isPurchase ? 'Cost (per piece or kg)' : 'Unit Price'}
                     </th>
                     {!isPurchase && <th className="w-24 py-2">Discount</th>}
                     <th className="w-20 py-2">GST %</th>
@@ -649,9 +691,7 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
                       !isPurchase &&
                       available !== null &&
                       Number(l.quantity) > available;
-                    const net =
-                      (Number(l.quantity) || 0) * (Number(l.rate) || 0) -
-                      (isPurchase ? 0 : Number(l.discount) || 0);
+                    const net = lineNet(l);
                     return (
                       <tr
                         key={l.variantId}
@@ -721,18 +761,74 @@ export default function BillFormModal({panel, kind, bill, onClose}: Props) {
                           )}
                         </td>
                         <td className="py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={l.rate}
-                            onChange={(e) =>
-                              updateLine(l.variantId, {
-                                rate: num(e.target.value),
-                              })
-                            }
-                            className="w-24 rounded-lg border border-ivory-300 px-2 py-1.5 focus:border-burgundy focus:outline-none"
-                          />
+                          {l.byWeight ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.001"
+                                  value={l.kg}
+                                  placeholder="kg"
+                                  aria-label={`Kg bought of ${l.productName}`}
+                                  onChange={(e) => setKg(l, e.target.value)}
+                                  className="w-20 rounded-lg border border-ivory-300 px-2 py-1.5 focus:border-burgundy focus:outline-none"
+                                />
+                                <span className="whitespace-nowrap text-[11px] text-outline">kg ×</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.01"
+                                  value={l.ratePerKg}
+                                  placeholder="₹/kg"
+                                  aria-label={`Rate per kg of ${l.productName}`}
+                                  onChange={(e) =>
+                                    updateLine(l.variantId, {
+                                      ratePerKg: num(e.target.value),
+                                    })
+                                  }
+                                  className="w-20 rounded-lg border border-ivory-300 px-2 py-1.5 focus:border-burgundy focus:outline-none"
+                                />
+                              </div>
+                              <p className="text-[10px] text-outline">
+                                {Number(l.quantity) > 0 && net > 0
+                                  ? `₹${round2(net / Number(l.quantity)).toFixed(2)} / piece`
+                                  : 'Cost per piece is worked out'}
+                                {l.pieceKg ? ` · ${l.pieceKg} kg each` : ' · no piece weight: enter pieces'}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => updateLine(l.variantId, {byWeight: false})}
+                                className="text-[10px] font-semibold text-burgundy hover:underline"
+                              >
+                                Enter cost per piece instead
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                value={l.rate}
+                                onChange={(e) =>
+                                  updateLine(l.variantId, {
+                                    rate: num(e.target.value),
+                                  })
+                                }
+                                className="w-24 rounded-lg border border-ivory-300 px-2 py-1.5 focus:border-burgundy focus:outline-none"
+                              />
+                              {isPurchase && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateLine(l.variantId, {byWeight: true})}
+                                  className="block text-[10px] font-semibold text-burgundy hover:underline"
+                                >
+                                  Bought by kg?
+                                </button>
+                              )}
+                            </>
+                          )}
                         </td>
                         {!isPurchase && (
                           <td className="py-2">

@@ -1,4 +1,3 @@
-import BillDetailsModal from '@/components/Bills/BillDetailsModal';
 import BillFormModal from '@/components/Bills/BillFormModal';
 import {ExpenseModal, OpenCounterModal} from '@/components/Bills/CounterModals';
 import PaymentStatusBadge from '@/components/Bills/PaymentStatusBadge';
@@ -26,6 +25,9 @@ const ORDER_STEP: Record<string, string> = {
 };
 
 /** Orders from the online store: what is waiting at each step, and the oldest ones first */
+/** The online store is switched off for now */
+const SHOW_ONLINE_ORDERS: boolean = false;
+
 function OnlineOrders({o}: {o: NonNullable<Dashboard['onlineOrders']>}) {
   const steps = [
     {label: 'To confirm', value: o.toConfirm, hot: o.toConfirm > 0},
@@ -171,7 +173,10 @@ export default function ShopDashboard() {
   const [returning, setReturning] = useState(false);
   const [openingCounter, setOpeningCounter] = useState(false);
   const [addingExpense, setAddingExpense] = useState(false);
-  const [viewing, setViewing] = useState<string | null>(null);
+  // A bill opens full screen, without the sidebar (Phase 4)
+  const openBill = (billId: string | null) =>
+    billId &&
+    navigate({to: '/shop-admin/sales-bills/$billId' as never, params: {billId} as never});
   const [paying, setPaying] = useState<Paying | null>(null);
 
   const modalOpen =
@@ -179,7 +184,6 @@ export default function ShopDashboard() {
     returning ||
     openingCounter ||
     addingExpense ||
-    !!viewing ||
     !!paying;
 
   // F2 = new sales bill, as on the counter keyboard
@@ -384,7 +388,8 @@ export default function ShopDashboard() {
       </div>
 
       {/* Online store orders this shop must handle */}
-      {data?.onlineOrders && <OnlineOrders o={data.onlineOrders} />}
+      {/* Online store switched off for now: set SHOW_ONLINE_ORDERS to true to show website orders again */}
+      {SHOW_ONLINE_ORDERS && data?.onlineOrders && <OnlineOrders o={data.onlineOrders} />}
 
       {/* Today's bills | payment mix + dues */}
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -424,7 +429,7 @@ export default function ShopDashboard() {
                           type="button"
                           className="font-mono text-espresso underline underline-offset-2 hover:text-burgundy"
                           onClick={() =>
-                            setViewing(
+                            openBill(
                               b.kind === 'BILL'
                                 ? b.id
                                 : (b.salesBillId ?? null),
@@ -676,14 +681,6 @@ export default function ShopDashboard() {
       )}
       {addingExpense && (
         <ExpenseModal panel={PANEL} onClose={() => setAddingExpense(false)} />
-      )}
-      {viewing && (
-        <BillDetailsModal
-          panel={PANEL}
-          kind="sales"
-          billId={viewing}
-          onClose={() => setViewing(null)}
-        />
       )}
       {paying && (
         <RecordPaymentModal

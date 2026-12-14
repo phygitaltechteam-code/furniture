@@ -11,6 +11,8 @@ const dayKeySchema = z
 
 const dayQuerySchema = z.object({
     date: z.preprocess(emptyToUndefined, dayKeySchema.optional()),
+    /** One shift of that day; default the latest */
+    sessionId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid shift').optional()),
 });
 
 const addEntrySchema = z.object({
@@ -37,6 +39,8 @@ const closeDaySchema = z.object({
     depositAmount: money('Deposit'),
     keptFloat: money('Opening float'),
     differenceReason: text('Reason', 300),
+    /** The person closing the shift, printed on the day close */
+    closedByName: field({label: 'Closed by', kind: 'text', max: 60}),
 });
 
 export default {dayKeySchema, dayQuerySchema, addEntrySchema, bankDepositSchema, closeDaySchema};

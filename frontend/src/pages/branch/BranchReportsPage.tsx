@@ -2,6 +2,41 @@ import {useState} from 'react';
 import {useBranchPnlReport} from '@/lib/react-query/queriesAndMutations/branchExtras';
 import type {ReportPanel} from '@/lib/api/branchExtras';
 import {Download} from 'lucide-react';
+import PurchaseReportTab from './reports/PurchaseReportTab';
+import MovementReportTab from './reports/MovementReportTab';
+
+type ReportTab = 'pnl' | 'purchases' | 'movements';
+const REPORT_TABS: [ReportTab, string][] = [
+  ['pnl', 'Profit & loss'],
+  ['purchases', 'Purchases'],
+  ['movements', 'Stock movement'],
+];
+
+/** Reports: P&L, purchase report (supplier-wise, product-wise, past bills) and stock movement */
+export default function BranchReportsPage({panel = 'branch-admin'}: {panel?: ReportPanel}) {
+  const [tab, setTab] = useState<ReportTab>('pnl');
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 overflow-x-auto rounded-lg border border-[#efe9e3] bg-white p-1 text-xs font-semibold" role="tablist">
+        {REPORT_TABS.map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={`whitespace-nowrap rounded px-4 py-2 transition ${tab === k ? 'bg-[#5B3A29] text-white' : 'text-[#5F5A55] hover:bg-[#faf7f4]'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'pnl' && <PnlReport panel={panel} />}
+      {tab === 'purchases' && <PurchaseReportTab panel={panel} />}
+      {tab === 'movements' && <MovementReportTab panel={panel} />}
+    </div>
+  );
+}
 
 const serif = {fontFamily: "'Playfair Display', Georgia, serif"};
 const ymd = (d: Date) => d.toLocaleDateString('en-CA');
@@ -17,7 +52,7 @@ const dateInput =
   'rounded border border-[#ded5ce] bg-white px-3 py-1.5 text-xs text-[#1F1D1B] focus:outline-none focus:ring-1 focus:ring-[#5B3A29]';
 
 /** Profit & loss for a date range: every shop of the branch, or one shop's own */
-export default function BranchReportsPage({panel = 'branch-admin'}: {panel?: ReportPanel}) {
+function PnlReport({panel}: {panel: ReportPanel}) {
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(ymd(new Date()));
   const valid = !!from && !!to && to >= from;

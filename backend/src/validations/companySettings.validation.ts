@@ -11,11 +11,14 @@ const num = (label: string, min: number, max: number, int = false) => {
 
 /** Company Profile → Settings (P4-08) */
 const companyRulesSchema = z.object({
-    refundApprovalLimit: num('Refund approval limit', 0, 1_000_000),
-    discountApprovalPct: num('Discount needing approval', 0, 100),
-    lowStockDefault: num('Low-stock level', 0, 10_000, true),
-    defaultCreditDays: num('Default credit days', 0, 365, true),
-    minMarginPct: num('Minimum margin', 0, 100),
+    refundApprovalLimit: num('Refund approval limit', 0, 1_000_000).optional(),
+    discountApprovalPct: num('Discount needing approval', 0, 100).optional(),
+    lowStockDefault: num('Low-stock level', 0, 10_000, true).optional(),
+    defaultCreditDays: num('Default credit days', 0, 365, true).optional(),
+    minMarginPct: num('Minimum margin', 0, 100).optional(),
+    /** Billing switches (Phase 4): discount on the POS, bills on credit */
+    allowBillDiscount: z.boolean({invalid_type_error: 'Choose on or off'}).optional(),
+    allowCreditSales: z.boolean({invalid_type_error: 'Choose on or off'}).optional(),
 });
 
 /** Store-wide settings, super admin (P4-08b) */

@@ -116,6 +116,7 @@ export default function OrderList({panel}: {panel: string}) {
         onRetry={() => refetch()}
         emptyIcon={<ShoppingBag size={24} />}
         emptyTitle="No orders found"
+        onRowClick={canAct ? (o) => setSelectedOrder(o) : undefined}
         pagination={data?.pagination}
         onPageChange={setPage}
         rowActions={

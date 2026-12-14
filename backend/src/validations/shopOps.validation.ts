@@ -30,7 +30,13 @@ export const EXPENSE_CATEGORIES = [
     'Other',
 ] as const;
 
-const openCounterSchema = z.object({openingCash: money('Opening Cash')});
+const openCounterSchema = z.object({
+    openingCash: money('Opening Cash'),
+    /** Morning, Evening… (a counter can open and close several shifts a day) */
+    shiftName: text('Shift', 30).optional(),
+    /** Who counted the opening cash (shop logins are often shared) */
+    openedByName: text('Opened by', 60).optional(),
+});
 const closeCounterSchema = z.object({closingCash: money('Closing Cash')});
 
 const createExpenseSchema = z.object({

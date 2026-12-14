@@ -14,8 +14,10 @@ import {
 import {Account, Panel} from '@/types/org';
 import {getErrorMessage} from '@/utils/axios';
 import {SHOP_MODULES, levelOf} from '@/lib/shopModules';
-import {useSearch} from '@tanstack/react-router';
-import {Pencil, Plus, Users} from 'lucide-react';
+import {getRetention, HrPanel} from '@/lib/api/hr';
+import {useQuery} from '@tanstack/react-query';
+import {useNavigate, useSearch} from '@tanstack/react-router';
+import {Contact, IndianRupee, Pencil, Plus, Users, Wallet} from 'lucide-react';
 import {useEffect} from 'react';
 
 const STATUS_TABS = [
@@ -50,6 +52,23 @@ const EmployeeList = ({panel}: {panel: Panel}) => {
   const account = useAccountActions(panel);
 
   const openEdit = (e: Account) => editor.openEdit(e.id);
+  const navigate = useNavigate();
+  // Profile (sales, incentive, payroll, OT, payments) for the shop and head office panels
+  const hasProfile = panel === 'shop-admin' || panel === 'company-admin';
+  const openProfile = (e: Account, tab?: string) =>
+    navigate({to: `/${panel}/employees/${e.id}` as never, search: (tab ? {tab} : {}) as never});
+  const retention = useQuery({
+    queryKey: ['employees', panel, 'retention'],
+    queryFn: () => getRetention(panel as HrPanel).then((r) => r.data),
+    enabled: hasProfile,
+  });
+  const tenureOf = (e: Account) => {
+    if (!e.joiningDate) return null;
+    const from = new Date(e.joiningDate);
+    const to = e.exitDate ? new Date(e.exitDate) : new Date();
+    const m = Math.max(0, (to.getFullYear() - from.getFullYear()) * 12 + to.getMonth() - from.getMonth());
+    return m < 12 ? `${m} mo` : `${Math.floor(m / 12)} yr ${m % 12} mo`;
+  };
 
   const columns: Column<Account>[] = [
     {
@@ -59,9 +78,21 @@ const EmployeeList = ({panel}: {panel: Panel}) => {
       render: (e) => (
         <>
           <p className="text-body-md font-medium text-espresso">{e.fullname}</p>
-          <p className="text-technical-data uppercase text-outline">
-            {e.employeeCode}
-          </p>
+          {hasProfile ? (
+            <button
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                openProfile(e);
+              }}
+              className="text-technical-data uppercase text-burgundy underline-offset-2 hover:underline"
+              title="Open profile"
+            >
+              {e.employeeCode ?? 'Profile'}
+            </button>
+          ) : (
+            <p className="text-technical-data uppercase text-outline">{e.employeeCode}</p>
+          )}
         </>
       ),
     },
@@ -100,6 +131,17 @@ const EmployeeList = ({panel}: {panel: Panel}) => {
           } as Column<Account>,
         ]),
     {header: 'Job Title', key: 'jobTitle', hideBelow: 'xl'},
+    {
+      header: 'Tenure',
+      key: 'joiningDate',
+      sortable: true,
+      render: (e) => (
+        <span className="whitespace-nowrap">
+          {tenureOf(e) ?? '–'}
+          {e.exitDate && <span className="block text-[11px] text-error">Left</span>}
+        </span>
+      ),
+    },
     {
       header: 'Access',
       hideBelow: 'md',
@@ -168,6 +210,24 @@ const EmployeeList = ({panel}: {panel: Panel}) => {
         />
       )}
 
+      {hasProfile && retention.data && (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+          {[
+            ['Working now', String(retention.data.active), ''],
+            ['Joined, 12 months', String(retention.data.joined12), ''],
+            ['Left, 12 months', String(retention.data.left12), retention.data.exitReasons[0] ? `Top reason: ${retention.data.exitReasons[0].reason}` : ''],
+            ['Retention', retention.data.retentionRate === null ? '–' : `${retention.data.retentionRate}%`, 'Of staff here a year ago, still here'],
+            ['Avg tenure', retention.data.avgTenureMonths === null ? '–' : `${retention.data.avgTenureMonths} mo`, 'Staff working now'],
+          ].map(([label, value, note]) => (
+            <div key={label} className="panel p-3">
+              <p className="text-label-caps uppercase text-outline">{label}</p>
+              <p className="mt-1 font-serif text-headline-sm text-espresso">{value}</p>
+              {note && <p className="truncate text-[11px] text-outline" title={note}>{note}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+
       <GenericTable
         caption="Employees"
         columns={columns}
@@ -191,8 +251,15 @@ const EmployeeList = ({panel}: {panel: Panel}) => {
             !editor.editing && addButton
           )
         }
-        onRowClick={openEdit}
+        onRowClick={hasProfile ? (e) => openProfile(e) : openEdit}
         rowActions={(e) => [
+          ...(hasProfile
+            ? [
+                {label: 'Profile', icon: <Contact size={16} />, onClick: () => openProfile(e)},
+                {label: 'Payroll', icon: <Wallet size={16} />, onClick: () => openProfile(e, 'payroll')},
+                {label: 'Payments', icon: <IndianRupee size={16} />, onClick: () => openProfile(e, 'payments')},
+              ]
+            : []),
           {label: 'Edit', icon: <Pencil size={16} />, onClick: openEdit},
           ...account.actionsFor(e),
         ]}

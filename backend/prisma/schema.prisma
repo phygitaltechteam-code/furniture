@@ -42,6 +42,12 @@ model User {
   employeeRole           String?
   jobTitle               String?
   joiningDate            DateTime?
+  /// Employee HR: pay terms and exit (retention)
+  monthlySalary          Float?
+  incentivePercent       Float?
+  otRatePerHour          Float?
+  exitDate               DateTime?     @db.Date
+  exitReason             String?
   permissions            String[]      @default([])
   /// Shop staff shift: FULL_DAY, MORNING, EVENING
   shift                  String?
@@ -177,6 +183,10 @@ model CompanySettings {
   defaultCreditDays   Int      @default(15)
   /// Products below this margin are flagged on the branch price list
   minMarginPct        Float    @default(25)
+  /// Counter staff may give a bill / line discount (off: rates are fixed at the tag price)
+  allowBillDiscount   Boolean  @default(true)
+  /// Bills may be left part-paid as customer credit (off: every bill is paid in full)
+  allowCreditSales    Boolean  @default(false)
   updatedAt           DateTime @updatedAt
 }
 
@@ -250,7 +260,7 @@ model Branch {
   deliveries     Delivery[]
 
   /// The business lines this branch deals in
-  businessLines  BusinessLine[] @default([FURNITURE, ELECTRONICS, CROCKERY])
+  businessLines BusinessLine[] @default([FURNITURE, ELECTRONICS, CROCKERY])
 
   @@index([companyId])
   @@index([status])
@@ -472,7 +482,8 @@ model Product {
   workOrders    WorkOrder[]
   /// e.g. Sofa, Bed, Wardrobe, Dining Table, Ceiling Fan, Cookware Set
   productType   String?
-  status        ProductStatus @default(DRAFT)
+  /// New products go live straight away (no draft step)
+  status        ProductStatus @default(PUBLISHED)
 
   // Furniture attributes
   /// Living Room, Bedroom, Dining, Office, Kitchen, Outdoor
@@ -495,6 +506,9 @@ model Product {
   isCustomizable        Boolean @default(false)
   /// PCS, SET, SQFT, RFT, KG, SHEET, LTR, MTR
   unit                  String  @default("PCS")
+  /// Bought by weight (kg) from the supplier but sold by the piece, e.g. steel bartan;
+  /// weightKg (or the size's own weightKg) is the weight of one piece
+  buyByWeight           Boolean @default(false)
   careInstructions      String?
   countryOfOrigin       String? @default("India")
 
@@ -505,6 +519,8 @@ model Product {
   wholesalePrice Float     @default(0)
   /// Last purchase / manufacturing cost per unit
   purchasePrice  Float     @default(0)
+  /// Price charged to franchise outlets (0 = not set)
+  franchisePrice Float     @default(0)
   /// Last time the selling price was changed (branch pricing)
   priceChangedAt DateTime?
   /// Fixed GST rate of this product; null = the shop's GST price rule (Shop.gstRule, D-18)
@@ -578,6 +594,10 @@ model ProductVariant {
   mrp            Float?
   sellingPrice   Float?
   wholesalePrice Float?
+  /// Franchise price of this size / finish; null = the product's franchise price
+  franchisePrice Float?
+  /// Weight of one piece of this size in kg; null = the product's weightKg
+  weightKg       Float?
   quotationItems QuotationItem[]
   isActive       Boolean         @default(true)
   createdAt      DateTime        @default(now())
@@ -739,6 +759,9 @@ model PurchaseBillItem {
   /// The product's HSN when the line was saved
   hsnCode   String?
   totalCost Float
+  /// Bought by weight: total kg and the supplier's rate per kg (unitCost = kg x rate / quantity)
+  weightKg  Float?
+  ratePerKg Float?
 
   @@index([billId])
   @@index([variantId])
@@ -755,6 +778,8 @@ model SalesBill {
   shop          Shop       @relation(fields: [shopId], references: [id])
   customerName  String?
   customerPhone String?
+  /// Optional delivery / billing address printed on the bill
+  customerAddress String?
   billDate      DateTime   @default(now())
   status        BillStatus @default(CONFIRMED)
   paymentMethod String     @default("CASH") // CASH, CARD, UPI, CREDIT
@@ -809,8 +834,9 @@ model SalesBill {
   payments    SalesBillPayment[]
   returns     SalesReturn[]
 
-  workOrders     WorkOrder[]
-  deliveries     Delivery[]
+  workOrders WorkOrder[]
+  deliveries Delivery[]
+
   @@unique([shopId, billNumber])
   @@index([shopId])
   @@index([status])
@@ -949,6 +975,11 @@ model CounterSession {
   openedAt         DateTime    @default(now())
   openingCash      Float
   openedById       String
+  /// Shift of the day, e.g. Morning / Evening (a counter can open and close several times a day)
+  shiftName        String?
+  /// Who actually counted the cash: shop logins are often shared
+  openedByName     String?
+  closedByName     String?
   closedAt         DateTime?
   closingCash      Float?
   closedById       String?
@@ -1261,8 +1292,9 @@ model Order {
   couponCode    String?
   couponUsages  CouponUsage[]
 
-  workOrders     WorkOrder[]
-  deliveries     Delivery[]
+  workOrders WorkOrder[]
+  deliveries Delivery[]
+
   @@unique([shopId, invoiceNumber])
   @@index([companyId])
   @@index([branchId])
@@ -1787,6 +1819,71 @@ model SupplierPayment {
   @@index([paymentDate])
 }
 
+/// Account master: the cash, bank and UPI accounts money is paid from or into.
+/// Other records keep the account name as text (paidFrom, bankName, accountName).
+model MoneyAccount {
+  id             String   @id @default(uuid())
+  companyId      String
+  branchId       String
+  name           String
+  /// CASH, BANK, UPI, WALLET, OTHER
+  type           String
+  bankName       String?
+  accountNumber  String?
+  ifsc           String?
+  upiId          String?
+  openingBalance Float    @default(0)
+  notes          String?
+  isActive       Boolean  @default(true)
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([branchId, name])
+  @@index([branchId])
+}
+
+/// Salary, incentive, overtime, advance or bonus paid to an employee
+model EmployeePayment {
+  id          String   @id @default(uuid())
+  companyId   String
+  branchId    String
+  userId      String
+  /// SALARY, INCENTIVE, OVERTIME, ADVANCE, BONUS
+  kind        String
+  /// Month the payment is for: YYYY-MM
+  period      String
+  amount      Float
+  /// CASH, BANK, UPI, CHEQUE
+  mode        String
+  accountName String?
+  reference   String?
+  note        String?
+  paidAt      DateTime @default(now())
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([userId, period])
+  @@index([branchId, paidAt])
+}
+
+/// Extra hours an employee worked, paid at an hourly rate
+model EmployeeOvertime {
+  id          String   @id @default(uuid())
+  companyId   String
+  branchId    String
+  userId      String
+  date        DateTime @db.Date
+  hours       Float
+  rate        Float
+  amount      Float
+  note        String?
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([userId, date])
+}
+
 model BarcodePrintJob {
   id            String   @id @default(uuid())
   jobId         String   @unique
@@ -1812,21 +1909,30 @@ model BarcodePrintJob {
   @@index([createdAt])
 }
 
+/// A physical stock count: DRAFT while labels are scanned (from any phone), COMPLETED once finalised
 model PhysicalStockAudit {
-  id                 String   @id @default(uuid())
+  id                 String    @id @default(uuid())
   auditNumber        String
   shopId             String?
   branchId           String
   companyId          String
   conductedById      String
-  status             String   @default("COMPLETED")
-  totalItemsCounted  Int      @default(0)
-  discrepanciesCount Int      @default(0)
+  /// DRAFT (counting, nothing posted) | COMPLETED (stock corrected)
+  status             String    @default("COMPLETED")
+  /// What was counted, e.g. "Rack R-03" or "Godown"
+  title              String?
+  totalItemsCounted  Int       @default(0)
+  discrepanciesCount Int       @default(0)
   notes              String?
-  auditItems         Json     @default("[]")
-  createdAt          DateTime @default(now())
+  /// [{variantId, productId, productName, variantName, finish, barcode, rackNo, systemQty, countedQty, scannedAt}]
+  auditItems         Json      @default("[]")
+  finalizedAt        DateTime?
+  finalizedById      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
 
   @@index([branchId, createdAt])
+  @@index([branchId, status])
 }
 
 /// Messages to a store customer: order updates, payments, returns, offers
@@ -1912,17 +2018,42 @@ model Quotation {
   totalAmount     Float    @default(0)
   terms           String?
   notes           String?
+  /// Next call / visit to the customer; cleared once the quote is billed or rejected
+  nextFollowUpAt  DateTime?
+  lastFollowUpAt  DateTime?
+  followUpCount   Int      @default(0)
   createdById     String
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   items     QuotationItem[]
   salesBill SalesBill?
+  followUps QuotationFollowUp[]
 
   @@unique([shopId, quotationNumber])
   @@index([shopId, status])
+  @@index([shopId, nextFollowUpAt])
   @@index([companyId])
   @@index([quoteDate])
+}
+
+/// A call / WhatsApp / visit made to the customer about a quotation
+model QuotationFollowUp {
+  id             String    @id @default(uuid())
+  quotationId    String
+  quotation      Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  /// CALL, WHATSAPP, VISIT, EMAIL, OTHER
+  channel        String    @default("CALL")
+  /// INTERESTED, THINKING, NO_ANSWER, NOT_INTERESTED, OTHER
+  outcome        String    @default("THINKING")
+  note           String?
+  /// The follow-up date set at this step
+  nextFollowUpAt DateTime?
+  createdById    String
+  createdByName  String?
+  createdAt      DateTime  @default(now())
+
+  @@index([quotationId])
 }
 
 model QuotationItem {
@@ -1944,7 +2075,6 @@ model QuotationItem {
 
   @@index([quotationId])
 }
-
 
 // -------------------------------------------------------------
 // BUSINESS LINES, MANUFACTURING (work orders, BOM) AND DELIVERY
@@ -1997,22 +2127,22 @@ enum WorkOrderStatus {
 
 /// A production job: raw material -> process stages -> QC -> stock (made to stock) or the customer (made to order)
 model WorkOrder {
-  id            String          @id @default(uuid())
-  woNumber      String          @unique
-  companyId     String
-  company       Company         @relation(fields: [companyId], references: [id])
-  branchId      String
-  branch        Branch          @relation(fields: [branchId], references: [id])
-  type          WorkOrderType
-  status        WorkOrderStatus @default(PLANNED)
-  priority      String          @default("NORMAL")
+  id        String          @id @default(uuid())
+  woNumber  String          @unique
+  companyId String
+  company   Company         @relation(fields: [companyId], references: [id])
+  branchId  String
+  branch    Branch          @relation(fields: [branchId], references: [id])
+  type      WorkOrderType
+  status    WorkOrderStatus @default(PLANNED)
+  priority  String          @default("NORMAL")
   /// What is made: a catalogue product/variant, or a custom piece (title only)
-  productId     String?
-  product       Product?        @relation(fields: [productId], references: [id])
-  variantId     String?
-  variant       ProductVariant? @relation("WorkOrderOutput", fields: [variantId], references: [id])
-  title         String
-  quantity      Int
+  productId String?
+  product   Product?        @relation(fields: [productId], references: [id])
+  variantId String?
+  variant   ProductVariant? @relation("WorkOrderOutput", fields: [variantId], references: [id])
+  title     String
+  quantity  Int
 
   // Made to order: the customer and what was sold
   customerName    String?
@@ -2025,51 +2155,51 @@ model WorkOrder {
   quotationId     String?
 
   // Custom design
-  category      String?
-  productType   String?
-  lengthCm      Float?
-  widthCm       Float?
-  heightCm      Float?
+  category     String?
+  productType  String?
+  lengthCm     Float?
+  widthCm      Float?
+  heightCm     Float?
   /// Customer's size in their words, e.g. "King 6 x 6.5 ft"
-  sizeNote      String?
-  material      String?
-  finish        String?
-  colour        String?
+  sizeNote     String?
+  material     String?
+  finish       String?
+  colour       String?
   /// [{name, quantity, price}] e.g. hydraulic storage, headboard cushion
-  accessories   Json            @default("[]")
-  designImages  String[]        @default([])
-  specNotes     String?
+  accessories  Json     @default("[]")
+  designImages String[] @default([])
+  specNotes    String?
 
   // Planning and process
-  startDate     DateTime?
-  dueDate       DateTime?
-  assignedToId  String?
-  assignedTo    User?           @relation("WorkOrderAssignee", fields: [assignedToId], references: [id])
+  startDate    DateTime?
+  dueDate      DateTime?
+  assignedToId String?
+  assignedTo   User?     @relation("WorkOrderAssignee", fields: [assignedToId], references: [id])
   /// [{key, label, done, at, by}] in order: cutting, carpentry, ...
-  stages        Json            @default("[]")
+  stages       Json      @default("[]")
   /// Rack where the finished pieces are kept
-  rackNo        String?
+  rackNo       String?
 
   // Cost
-  materialCost  Float           @default(0)
-  labourCost    Float           @default(0)
-  overheadCost  Float           @default(0)
+  materialCost Float  @default(0)
+  labourCost   Float  @default(0)
+  overheadCost Float  @default(0)
   /// Agreed price with the customer (made to order)
-  quotedPrice   Float?
-  advancePaid   Float           @default(0)
+  quotedPrice  Float?
+  advancePaid  Float  @default(0)
 
-  qcPassed      Boolean?
-  qcNotes       String?
-  completedAt   DateTime?
-  deliveredAt   DateTime?
-  cancelReason  String?
-  notes         String?
-  createdById   String?
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  qcPassed     Boolean?
+  qcNotes      String?
+  completedAt  DateTime?
+  deliveredAt  DateTime?
+  cancelReason String?
+  notes        String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
-  materials     WorkOrderMaterial[]
-  deliveries    Delivery[]
+  materials  WorkOrderMaterial[]
+  deliveries Delivery[]
 
   @@index([companyId])
   @@index([branchId, status])

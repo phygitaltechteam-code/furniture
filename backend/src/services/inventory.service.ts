@@ -6,6 +6,7 @@ import ApiError from '@utils/ApiError';
 import accountService, {Scope} from './account.service';
 import shopGstService from './shopGst.service';
 import {rateFor} from '../utils/gst';
+import {dayRange} from '../utils/day';
 
 export interface AdjustStockInput {
     branchId?: string;
@@ -825,6 +826,8 @@ class InventoryService {
                             taxRate: true,
                             hsnCode: true,
                             shopId: true,
+                            buyByWeight: true,
+                            weightKg: true,
                             category: {select: {id: true, name: true}},
                             images: {where: {isMain: true}, take: 1, select: {url: true}},
                         },
@@ -865,6 +868,8 @@ class InventoryService {
                     fixedTaxRate: v.product.taxRate,
                     hsnCode: v.product.hsnCode,
                     mrp: v.product.mrp,
+                    /** Bought by kg, sold by the piece */
+                    buyByWeight: v.product.buyByWeight,
                 },
                 variant: {
                     id: v.id,
@@ -881,6 +886,8 @@ class InventoryService {
                         (v.product.wholesalePrice || v.sellingPrice || v.product.sellingPrice || v.product.mrp),
                     // This finish's own photo, else the product's
                     image: v.image ?? v.product.images[0]?.url ?? null,
+                    /** Weight of one piece in kg (this size's, else the product's) */
+                    weightKg: v.weightKg ?? v.product.weightKg ?? null,
                 },
                 physicalStock: physical,
                 reservedStock: reserved,
@@ -1134,6 +1141,9 @@ class InventoryService {
             type?: MovementType;
             sourceType?: StockSourceType;
             sourceId?: string;
+            /** YYYY-MM-DD, both days included */
+            from?: string;
+            to?: string;
             page?: number;
             limit?: number;
         },
@@ -1149,7 +1159,10 @@ class InventoryService {
             type,
             sourceType,
             sourceId,
+            from,
+            to,
         } = params;
+        const day = (k?: string) => (k && /^\d{4}-\d{2}-\d{2}$/.test(k) ? dayRange(k) : null);
         const targetBranchId = scope.branchId || branchId;
         const skip = (page - 1) * limit;
 
@@ -1185,6 +1198,9 @@ class InventoryService {
             ...(typeFilter ? {type: typeFilter} : {}),
             ...(sourceType ? {sourceType} : {}),
             ...(sourceId ? {sourceId} : {}),
+            ...(day(from) || day(to)
+                ? {createdAt: {...(day(from) ? {gte: day(from)!.start} : {}), ...(day(to) ? {lt: day(to)!.end} : {})}}
+                : {}),
             ...(search
                 ? {
                       OR: [

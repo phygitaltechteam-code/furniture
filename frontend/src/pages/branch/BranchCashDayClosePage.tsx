@@ -1,11 +1,13 @@
 import {useEffect, useState} from 'react';
 import {PageHeader} from '@/components/ui';
+import AccountSelect from '@/components/Accounts/AccountSelect';
 import {ReviewPanel, signed, STATUS} from '@/components/DayClose/ReviewPanel';
 import {useDayCloseData, useRecordBankDeposit} from '@/lib/react-query/queriesAndMutations/dayClose';
 import {getErrorMessage} from '@/utils/axios';
 import {inr} from '@/utils/money';
 
 const pad = (n: number) => String(n).padStart(2, '0');
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', {hour: 'numeric', minute: '2-digit'});
 const todayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -49,7 +51,7 @@ function DepositPanel({date, toBank, deposited}: {date: string; toBank: number; 
         </div>
         <div>
           <label htmlFor="bd-bank" className="field-label">Bank</label>
-          <input id="bd-bank" className="field-input" maxLength={120} placeholder="e.g. HDFC current a/c" value={bank} onChange={(e) => setBank(e.target.value)} />
+          <AccountSelect id="bd-bank" panel="branch-admin" types={['BANK', 'UPI', 'WALLET', 'OTHER']} value={bank} onChange={setBank} placeholder="Select bank account" />
         </div>
         <div>
           <label htmlFor="bd-utr" className="field-label">Deposit slip / UTR</label>
@@ -107,7 +109,7 @@ export default function BranchCashDayClosePage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          {label: 'Cash sales', value: summary ? inr(summary.cashSales) : '—', note: summary ? `${summary.countersCount} of ${summary.shopsCount} counters closed` : ''},
+          {label: 'Cash sales', value: summary ? inr(summary.cashSales) : '—', note: summary ? `${summary.shiftsCount} shifts · ${summary.openShifts} still open` : ''},
           {label: 'Counted', value: summary ? inr(summary.counted) : '—', note: summary ? `Incl. ${inr(summary.openingFloats)} opening floats` : ''},
           {label: 'Difference', value: summary ? signed(summary.difference) : '—', note: summary?.differenceShop ?? '', bad: !!summary?.difference},
           {label: 'To bank', value: summary ? inr(summary.toBank) : '—', note: summary?.depositStatus ?? ''},
@@ -148,7 +150,17 @@ export default function BranchCashDayClosePage() {
                   >
                     <td className="px-4 py-3">
                       <p className="font-medium">{s.shopName}</p>
-                      <p className="text-[11px] text-outline">{s.closedBy}</p>
+                      {s.status !== 'NOT_OPENED' && (
+                        <p className="text-[11px] font-medium text-burgundy/80">{s.shiftName}</p>
+                      )}
+                      {s.openedAt && (
+                        <p className="text-[11px] text-outline">
+                          Opened {timeOf(s.openedAt)} by {s.openedBy}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-outline">
+                        {s.closedAt ? `Closed ${timeOf(s.closedAt)} by ${s.closedBy}` : s.closedBy}
+                      </p>
                     </td>
                     <td className="px-3 py-3 text-right">{inr(s.opening)}</td>
                     <td className="px-3 py-3 text-right">{inr(s.cashSales)}</td>

@@ -1,4 +1,7 @@
-import NumberSettingsForm, {NumberField} from '@/components/Settings/NumberSettingsForm';
+import BillingSwitches from '@/components/Settings/BillingSwitches';
+import NumberSettingsForm, {
+  NumberField,
+} from '@/components/Settings/NumberSettingsForm';
 import {CompanyRules} from '@/lib/api/companySettings';
 import {
   useCompanyRules,
@@ -45,14 +48,17 @@ const CompanyRulesForm = () => {
   const {data, isPending, error} = useCompanyRules('company-admin');
   const save = useUpdateCompanyRules();
   return (
-    <NumberSettingsForm<CompanyRules>
-      fields={FIELDS}
-      data={data}
-      isPending={isPending}
-      error={error}
-      saving={save.isPending}
-      onSave={(values, done) => save.mutate(values, done)}
-    />
+    <div className="space-y-4">
+      <BillingSwitches />
+      <NumberSettingsForm<CompanyRules>
+        fields={FIELDS}
+        data={data}
+        isPending={isPending}
+        error={error}
+        saving={save.isPending}
+        onSave={(values, done) => save.mutate(values, done)}
+      />
+    </div>
   );
 };
 

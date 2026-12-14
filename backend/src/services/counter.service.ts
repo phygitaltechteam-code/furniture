@@ -12,7 +12,12 @@ class CounterService {
             orderBy: {openedAt: 'desc'},
         });
 
-    public open = async (scope: ShopScope, actorId: string, openingCash: number) => {
+    public open = async (
+        scope: ShopScope,
+        actorId: string,
+        openingCash: number,
+        extra: {shiftName?: string; openedByName?: string} = {},
+    ) => {
         const shop = await billService.shopContext(scope);
         return prisma.$transaction(async (tx) => {
             // Serialise opens for this shop so two clicks can't open two sessions
@@ -22,7 +27,13 @@ class CounterService {
             });
             if (open) throw new ApiError(httpStatus.CONFLICT, 'The counter is already open');
             return tx.counterSession.create({
-                data: {shopId: shop.id, openingCash, openedById: actorId},
+                data: {
+                    shopId: shop.id,
+                    openingCash,
+                    openedById: actorId,
+                    shiftName: extra.shiftName || null,
+                    openedByName: extra.openedByName || null,
+                },
             });
         });
     };

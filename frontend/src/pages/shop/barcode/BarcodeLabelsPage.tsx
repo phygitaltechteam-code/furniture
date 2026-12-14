@@ -24,69 +24,23 @@ import {
 import toast from 'react-hot-toast';
 import useCurrentUser from '@/hooks/useCurrentUser';
 import {useOwnerShop} from '@/lib/ownerShop';
+import {barcodeSvg, printLabels} from '@/utils/labelPrint';
 
 interface BarcodeLabelsPageProps {
   panel?: 'shop-admin' | 'branch-admin';
 }
 
-/** Escapes text written into the print window's HTML (product names are user data, and that window shares our origin) */
-const escapeHtml = (value: unknown) =>
-  String(value ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]!
-  );
-
-/**
- * Clean SVG Barcode generator that renders crisp vector stripes
- */
+/** Real CODE128 barcode (scannable), with the code printed under it */
 const BarcodeSvg: React.FC<{
   value: string;
   width?: number;
   height?: number;
   className?: string;
 }> = ({value, width = 170, height = 40, className = ''}) => {
-  const bars = useMemo(() => {
-    const str = String(value || '');
-    const pattern: number[] = [2, 1, 1, 2]; // start guard
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash * 31 + str.charCodeAt(i)) % 10007;
-      const charCode = str.charCodeAt(i);
-      pattern.push(((charCode + i) % 3) + 1);
-      pattern.push(((charCode * 2 + i) % 2) + 1);
-      pattern.push(((charCode + 3) % 3) + 1);
-    }
-    pattern.push(1, 2, 1, 1, 2); // end guard
-
-    let totalUnits = pattern.reduce((acc, w) => acc + w, 0);
-    const unitWidth = width / totalUnits;
-
-    let x = 0;
-    const rects: Array<{x: number; w: number}> = [];
-    pattern.forEach((w, idx) => {
-      const isBlack = idx % 2 === 0;
-      const rectW = w * unitWidth;
-      if (isBlack) {
-        rects.push({x, w: rectW});
-      }
-      x += rectW;
-    });
-
-    return rects;
-  }, [value, width]);
-
+  const markup = useMemo(() => barcodeSvg(String(value || ''), height), [value, height]);
   return (
     <div className={`flex flex-col items-center justify-center ${className}`}>
-      <svg
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        className="overflow-visible"
-      >
-        {bars.map((b, i) => (
-          <rect key={i} x={b.x} y={0} width={b.w} height={height} fill="#000000" />
-        ))}
-      </svg>
+      <div style={{width, height}} className="[&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{__html: markup}} />
       <span className="mt-1 font-mono text-[10px] tracking-[0.2em] font-semibold text-stone-800">
         {value}
       </span>
@@ -276,124 +230,30 @@ export default function BarcodeLabelsPage({
     };
 
     try {
+      // Open the print window first: browsers block pop-ups opened after a wait
+      const printing = printLabels(
+        itemsToPrint.map((item) => ({
+          productName: item.productName,
+          variantName: item.variantName,
+          barcode: item.barcode,
+          mrp: item.mrp,
+          price: item.price,
+          count: item.labelCount,
+        })),
+        {
+          title: `Barcode Labels - ${labelSetup.printer}`,
+          shopName,
+          showShopName: labelSetup.showShopName,
+          showItemName: labelSetup.showItemName,
+          showMrp: labelSetup.showMrp,
+          showSalePrice: labelSetup.showSalePrice,
+        },
+      );
       await recordPrintMutation.mutateAsync(payload);
-
-      // Open clean print layout window for thermal or regular printer
-      const printWindow = window.open('', '_blank', 'width=800,height=600');
-      if (printWindow) {
-        printWindow.document.write(`
-          <!DOCTYPE html>
-          <html>
-            <head>
-              <title>Print Barcode Labels - ${escapeHtml(labelSetup.printer)}</title>
-              <style>
-                @page {
-                  size: 50mm 30mm;
-                  margin: 0;
-                }
-                body {
-                  margin: 0;
-                  padding: 0;
-                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                  background: white;
-                }
-                .label-container {
-                  width: 50mm;
-                  height: 30mm;
-                  box-sizing: border-box;
-                  padding: 2mm 3mm;
-                  display: flex;
-                  flex-direction: column;
-                  justify-content: space-between;
-                  page-break-after: always;
-                  text-align: center;
-                }
-                .shop-name {
-                  font-size: 7.5pt;
-                  font-weight: 800;
-                  text-transform: uppercase;
-                  letter-spacing: 0.5px;
-                  color: #000;
-                }
-                .item-name {
-                  font-size: 7pt;
-                  font-weight: 600;
-                  color: #111;
-                  white-space: nowrap;
-                  overflow: hidden;
-                  text-overflow: ellipsis;
-                }
-                .barcode-img {
-                  margin: 0.5mm auto;
-                }
-                .barcode-num {
-                  font-family: monospace;
-                  font-size: 6.5pt;
-                  font-weight: 700;
-                  letter-spacing: 1px;
-                }
-                .price-row {
-                  display: flex;
-                  justify-content: space-between;
-                  align-items: baseline;
-                  font-size: 7pt;
-                  font-weight: 700;
-                  border-top: 0.5px solid #000;
-                  padding-top: 0.5mm;
-                }
-              </style>
-            </head>
-            <body>
-              ${itemsToPrint
-                .flatMap((item) =>
-                  Array.from({length: item.labelCount}).map(
-                    () => `
-                    <div class="label-container">
-                      ${
-                        labelSetup.showShopName
-                          ? `<div class="shop-name">${escapeHtml(shopName)}</div>`
-                          : ''
-                      }
-                      ${
-                        labelSetup.showItemName
-                          ? `<div class="item-name">${escapeHtml(item.productName)} · ${escapeHtml(item.variantName)}</div>`
-                          : ''
-                      }
-                      <div class="barcode-img">
-                        <svg width="150" height="28" viewBox="0 0 150 28">
-                          ${Array.from({length: 36})
-                            .map(
-                              (_, i) =>
-                                `<rect x="${i * 4.1}" y="0" width="${
-                                  (i % 3) + 1.2
-                                }" height="28" fill="#000" />`
-                            )
-                            .join('')}
-                        </svg>
-                        <div class="barcode-num">${escapeHtml(item.barcode)}</div>
-                      </div>
-                      <div class="price-row">
-                        ${labelSetup.showMrp ? `<span>MRP ₹${escapeHtml(item.mrp)}</span>` : ''}
-                        ${labelSetup.showSalePrice ? `<span>₹${escapeHtml(item.price)}</span>` : ''}
-                      </div>
-                    </div>
-                  `
-                  )
-                )
-                .join('')}
-              <script>
-                window.onload = function() {
-                  window.print();
-                  setTimeout(() => window.close(), 1000);
-                };
-              </script>
-            </body>
-          </html>
-        `);
-        printWindow.document.close();
-      }
+      await printing;
     } catch (e) {
-      // error handled by mutation
+      // Saving the print job shows its own error; a blocked pop-up does not
+      if (e instanceof Error && e.message.startsWith('Allow pop-ups')) toast.error(e.message);
     }
   };
 

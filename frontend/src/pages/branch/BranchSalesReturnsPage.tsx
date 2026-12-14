@@ -111,17 +111,11 @@ export default function BranchSalesReturnsPage() {
               tabs={[
                 {label: 'All', value: undefined, count: t?.all},
                 {
-                  label: 'Needs approval',
+                  label: 'Waiting',
                   value: 'NEEDS_APPROVAL',
                   count: t?.needsApproval,
                 },
-                {label: 'Exchange', value: 'EXCHANGE', count: t?.exchange},
-                {
-                  label: 'Store credit',
-                  value: 'STORE_CREDIT',
-                  count: t?.storeCredit,
-                },
-                {label: 'Refunded', value: 'REFUNDED', count: t?.refunded},
+                {label: 'Done', value: 'DONE', count: t?.done},
                 {label: 'Rejected', value: 'REJECTED', count: t?.rejected},
               ]}
               tab={tab}

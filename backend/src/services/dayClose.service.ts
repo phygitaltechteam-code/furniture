@@ -16,6 +16,11 @@ export type DayCloseShopRow = {
     sessionId: string | null;
     shopId: string;
     shopName: string;
+    /** Shift of the day (one row per counter session) */
+    shiftName: string;
+    openedBy: string;
+    openedAt: Date | null;
+    closedAt: Date | null;
     closedBy: string;
     opening: number;
     cashSales: number;
@@ -58,7 +63,7 @@ class DayCloseService {
         ]);
         const sessions = await prisma.counterSession.findMany({
             where: {shopId: {in: shops.map((s) => s.id)}, openedAt: {gte: start, lt: end}},
-            orderBy: {openedAt: 'desc'},
+            orderBy: {openedAt: 'asc'},
         });
         const userIds = sessions.flatMap((s) => [s.closedById, s.openedById]).filter(Boolean) as string[];
         const users = await prisma.user.findMany({
@@ -67,15 +72,24 @@ class DayCloseService {
         });
         const nameOf = new Map(users.map((u) => [u.id, u.fullname]));
 
+        // One row per shift: a shop can open and close its counter several times a day
+        type Slot = {shop: (typeof shops)[number]; session: (typeof sessions)[number] | null; index: number};
+        const slots = shops.flatMap((shop): Slot[] => {
+            const own = sessions.filter((s) => s.shopId === shop.id);
+            return own.length ? own.map((session, i) => ({shop, session, index: i})) : [{shop, session: null, index: 0}];
+        });
         const rows: DayCloseShopRow[] = await Promise.all(
-            shops.map(async (shop) => {
-                const session = sessions.find((s) => s.shopId === shop.id);
+            slots.map(async ({shop, session, index}) => {
                 if (!session) {
                     return {
                         id: shop.id,
                         sessionId: null,
                         shopId: shop.id,
                         shopName: shop.name,
+                        shiftName: '—',
+                        openedBy: '—',
+                        openedAt: null,
+                        closedAt: null,
                         closedBy: '—',
                         opening: 0,
                         cashSales: 0,
@@ -92,14 +106,19 @@ class DayCloseService {
                 const d = await cashBookService.drawer(session);
                 const closed = !!session.closedAt;
                 const diff = closed ? (session.difference ?? 0) : 0;
+                const openedBy = session.openedByName || nameOf.get(session.openedById) || '—';
                 return {
                     id: session.id,
                     sessionId: session.id,
                     shopId: shop.id,
                     shopName: shop.name,
+                    shiftName: session.shiftName || `Shift ${index + 1}`,
+                    openedBy,
+                    openedAt: session.openedAt,
+                    closedAt: session.closedAt,
                     closedBy: closed
-                        ? (nameOf.get(session.closedById ?? '') ?? '—')
-                        : `Open · ${nameOf.get(session.openedById) ?? ''}`.trim(),
+                        ? session.closedByName || nameOf.get(session.closedById ?? '') || '—'
+                        : `Open · ${openedBy}`,
                     opening: session.openingCash,
                     cashSales: d.cashSales,
                     duesCollected: d.duesCollected,
@@ -133,12 +152,14 @@ class DayCloseService {
             summary: {
                 cashSales: sum('cashSales'),
                 countersCount: closedRows.length,
-                shopsCount: rows.length,
+                shopsCount: shops.length,
+                shiftsCount: sessions.length,
+                openShifts: rows.filter((r) => r.status === 'OPEN').length,
                 counted: round2(closedRows.reduce((s, r) => s + r.counted, 0)),
                 openingFloats: sum('opening'),
                 difference: round2(diffRows.reduce((s, r) => s + r.diff, 0)),
                 differenceShop: diffRows.length
-                    ? diffRows.map((r) => r.shopName).join(', ')
+                    ? diffRows.map((r) => `${r.shopName} (${r.shiftName})`).join(', ')
                     : 'Balanced',
                 toBank,
                 deposited,

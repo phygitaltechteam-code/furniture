@@ -184,6 +184,7 @@ const ShopList = ({panel}: {panel: Panel}) => {
           )
         }
         onRowClick={editable ? (s) => editor.openEdit(s.id) : undefined}
+        rowClickEdits
         rowActions={
           editable
             ? (s) => [

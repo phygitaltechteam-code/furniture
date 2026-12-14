@@ -285,6 +285,7 @@ const Form = ({quotation}: {quotation?: Quotation}) => {
               <SaleTypeToggle />
               <GenericInputField name="validUntil" label="Valid Until" type="date" required />
               <GenericInputField name="extraCharges" label="Delivery / Installation Charges" kind="price" prefix="₹" hint="Added to the total (no GST)" />
+              <GenericInputField name="nextFollowUpAt" label="Follow up on" type="date" hint="When to call the customer; leave empty for no reminder" />
             </div>
           </FormGroup>
 

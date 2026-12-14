@@ -10,6 +10,8 @@ export interface PrintableSalesBill {
   customerName?: string | null;
   customerPhone?: string | null;
   customerGstin?: string | null;
+  /** Optional address given at the counter */
+  customerAddress?: string | null;
   shop?: {
     name: string;
     address?: string | null;
@@ -165,6 +167,7 @@ ${when(bill.billNumber && bill.billNumber !== 'ESTIMATE', () => row('Bill no.', 
 ${row('Date', date)}
 ${when(bill.customerName, () => div(`Customer: ${bill.customerName}`))}
 ${when(bill.customerPhone, () => div(`Phone: ${bill.customerPhone}`))}
+${when(bill.customerAddress, () => div(`Address: ${bill.customerAddress}`, 's'))}
 ${when(b2b && custGstin, () => div(`GSTIN: ${custGstin}`))}
 ${when(b2b && place?.code, () => div(`Place of supply: ${place!.name ?? place!.code} (${place!.code})`))}
 <hr>${items}<hr>

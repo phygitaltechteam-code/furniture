@@ -10,6 +10,7 @@ import inventoryService from './inventory.service';
 import limitService from './limit.service';
 import shopGstService from './shopGst.service';
 import companySettingsService from './companySettings.service';
+import barcodeScheme, {BarcodePart, DEFAULT_BARCODE_PARTS} from './barcodeScheme.service';
 
 type CreateShopProduct = z.infer<typeof shopProductValidation.createShopProductSchema>;
 type UpdateShopProduct = z.infer<typeof shopProductValidation.updateShopProductSchema>;
@@ -40,6 +41,8 @@ const LIST_INCLUDE = {
             mrp: true,
             sellingPrice: true,
             wholesalePrice: true,
+            franchisePrice: true,
+            weightKg: true,
         },
     },
     images: {orderBy: [{isMain: 'desc' as const}, {order: 'asc' as const}]},
@@ -180,7 +183,41 @@ class ShopProductService {
         });
         if (!product) throw new ApiError(httpStatus.NOT_FOUND, 'Product not found');
         const live = product.shopId ? await this.liveStock(product.shopId, id) : undefined;
-        return present(product, live?.get(id) ?? 0);
+        // Size-wise stock and rack in the product's own branch
+        const branchId = product.shopId
+            ? (await prisma.shop.findUnique({where: {id: product.shopId}, select: {branchId: true}}))?.branchId
+            : undefined;
+        const rows = branchId
+            ? await prisma.inventory.findMany({
+                  where: {branchId, variantId: {in: product.variants.map((v) => v.id)}},
+                  select: {variantId: true, physicalQty: true, reservedQty: true, rackNo: true, threshold: true},
+              })
+            : [];
+        const out = present(product, live?.get(id) ?? 0);
+        return {
+            ...out,
+            branchId: branchId ?? null,
+            variants: out.variants.map((v) => {
+                const inv = rows.find((r) => r.variantId === v.id);
+                return {
+                    ...v,
+                    physicalQty: inv?.physicalQty ?? 0,
+                    reservedQty: inv?.reservedQty ?? 0,
+                    stock: Math.max((inv?.physicalQty ?? 0) - (inv?.reservedQty ?? 0), 0),
+                    threshold: inv?.threshold ?? 0,
+                    rackNo: inv?.rackNo ?? null,
+                };
+            }),
+        };
+    }
+
+    /** Barcodes the shop would get for these sizes with the parts it picked (nothing is saved) */
+    public async previewBarcodes(
+        scope: {companyId: string},
+        data: {categoryId: string; subcategoryId?: string | null; parts: BarcodePart[]; taken: string[]; rows: {variantName: string; price?: number}[]},
+    ) {
+        await this.assertRefs(scope, data);
+        return barcodeScheme.build(prisma, {companyId: scope.companyId, ...data});
     }
 
     /** Category and subcategory must be active and belong together; brand must be visible and active */
@@ -234,27 +271,75 @@ class ShopProductService {
      * order history). Inventory rows are opened in the branch. Returns the id
      * of each newly created variant in list order (null for existing ones).
      */
-    private async syncVariants(tx: Tx, productId: string, sku: string, list: VariantInput[]) {
+    private async syncVariants(
+        tx: Tx,
+        productId: string,
+        sku: string,
+        list: VariantInput[],
+        opts: {barcodeParts?: BarcodePart[]; rackNo?: string} = {},
+    ) {
         const product = await tx.product.findUniqueOrThrow({
             where: {id: productId},
-            select: {companyId: true, shop: {select: {branchId: true}}, variants: {select: {id: true}}},
+            select: {
+                companyId: true,
+                categoryId: true,
+                subcategoryId: true,
+                mrp: true,
+                sellingPrice: true,
+                shop: {select: {branchId: true}},
+                variants: {select: {id: true}},
+            },
         });
         const own = new Set(product.variants.map((v) => v.id));
+
+        // Barcodes: the shop's own, else built from the parts it picked
+        const typed = list.map((v) => v.barcode).filter((b): b is string => !!b);
+        const clash = typed.length
+            ? await tx.productVariant.findFirst({
+                  where: {barcode: {in: typed}, NOT: {id: {in: [...own]}}},
+                  select: {barcode: true},
+              })
+            : null;
+        if (clash) {
+            throw fieldError(httpStatus.CONFLICT, 'variants', `Barcode ${clash.barcode} is already used by another product`);
+        }
+        const blank = list.filter((v) => !v.barcode && !(v.id && own.has(v.id)));
+        const built = blank.length
+            ? await barcodeScheme.build(tx, {
+                  companyId: product.companyId,
+                  categoryId: product.categoryId,
+                  subcategoryId: product.subcategoryId,
+                  parts: opts.barcodeParts?.length ? opts.barcodeParts : DEFAULT_BARCODE_PARTS,
+                  rows: blank.map((v) => ({variantName: v.variantName, price: v.sellingPrice ?? v.mrp ?? product.sellingPrice ?? product.mrp})),
+                  taken: typed,
+              })
+            : [];
+
         const keep: string[] = [];
         const created: (string | null)[] = [];
+        const racks = new Map<string, string | undefined>();
         for (const v of list) {
             const prices = {
                 mrp: v.mrp ?? null,
                 sellingPrice: v.sellingPrice ?? null,
                 wholesalePrice: v.wholesalePrice ?? null,
+                franchisePrice: v.franchisePrice ?? null,
+                weightKg: v.weightKg ?? null,
             };
             if (v.id && own.has(v.id)) {
                 await tx.productVariant.update({
                     where: {id: v.id},
-                    data: {variantName: v.variantName, finish: v.finish, isActive: true, ...prices},
+                    data: {
+                        variantName: v.variantName,
+                        finish: v.finish,
+                        isActive: true,
+                        ...prices,
+                        ...(v.barcode ? {barcode: v.barcode} : {}),
+                    },
                 });
                 keep.push(v.id);
                 created.push(null);
+                racks.set(v.id, v.rackNo ?? opts.rackNo);
                 continue;
             }
             let variantSku = `${sku}-${variantSuffix(v.variantName, v.finish)}`;
@@ -265,7 +350,7 @@ class ShopProductService {
                 data: {
                     productId,
                     variantSku,
-                    barcode: variantSku,
+                    barcode: v.barcode ?? built[blank.indexOf(v)] ?? variantSku,
                     variantName: v.variantName,
                     finish: v.finish,
                     ...prices,
@@ -274,6 +359,7 @@ class ShopProductService {
             });
             keep.push(row.id);
             created.push(row.id);
+            racks.set(row.id, v.rackNo ?? opts.rackNo);
         }
         await tx.productVariant.updateMany({where: {productId, id: {notIn: keep}}, data: {isActive: false}});
 
@@ -281,10 +367,12 @@ class ShopProductService {
         if (branchId) {
             const {lowStockDefault} = await companySettingsService.get(product.companyId, tx);
             for (const variantId of keep) {
+                const rackNo = racks.get(variantId);
                 await tx.inventory.upsert({
                     where: {branchId_variantId: {branchId, variantId}},
-                    create: {branchId, variantId, physicalQty: 0, reservedQty: 0, threshold: lowStockDefault},
-                    update: {},
+                    create: {branchId, variantId, physicalQty: 0, reservedQty: 0, threshold: lowStockDefault, rackNo},
+                    // A blank rack keeps the one already set
+                    update: rackNo ? {rackNo} : {},
                 });
             }
         }
@@ -300,7 +388,8 @@ class ShopProductService {
             prisma.company.findUniqueOrThrow({where: {id: scope.companyId}, select: {code: true}}),
             prisma.shop.findUniqueOrThrow({where: {id: scope.shopId}, select: {branchId: true}}),
         ]);
-        const {variants, sku: givenSku, sellingPrice, wholesalePrice, purchasePrice, ...fields} = data;
+        const {variants, sku: givenSku, sellingPrice, wholesalePrice, purchasePrice, franchisePrice, rackNo, barcodeParts, ...fields} =
+            data;
 
         const created = await accountService.withRetry(
             () =>
@@ -326,6 +415,7 @@ class ShopProductService {
                             sellingPrice: sellingPrice ?? fields.mrp,
                             wholesalePrice: wholesalePrice ?? 0,
                             purchasePrice: purchasePrice ?? 0,
+                            franchisePrice: franchisePrice ?? 0,
                             tags: fields.tags.map((t) => t.toLowerCase()),
                             companyId: scope.companyId,
                             shopId: scope.shopId,
@@ -335,27 +425,8 @@ class ShopProductService {
                         },
                         select: {id: true},
                     });
-                    const made = await this.syncVariants(tx, product.id, sku, variants);
-                    const opening = variants
-                        .map((v, i) => ({variantId: made[i], quantity: v.openingStock}))
-                        .filter(
-                            (o): o is {variantId: string; quantity: number} => !!o.variantId && o.quantity > 0,
-                        );
-                    if (opening.length) {
-                        await inventoryService.applyStockChanges(tx, {
-                            branchId: shop.branchId,
-                            changes: opening.map((o) => ({
-                                variantId: o.variantId,
-                                productId: product.id,
-                                delta: o.quantity,
-                                type: MovementType.ADJUSTMENT_INCREASE,
-                            })),
-                            reason: 'Opening stock',
-                            reference: sku,
-                            sourceType: StockSourceType.ADJUSTMENT,
-                            performedById: actorId,
-                        });
-                    }
+                    const made = await this.syncVariants(tx, product.id, sku, variants, {barcodeParts, rackNo});
+                    await this.postOpeningStock(tx, {branchId: shop.branchId, productId: product.id, sku, actorId, variants, made});
                     return product;
                 }),
             'sku',
@@ -363,7 +434,31 @@ class ShopProductService {
         return this.get(scope, created.id);
     }
 
-    public async update(scope: ShopScope, id: string, data: UpdateShopProduct) {
+    /** Qty typed for newly created sizes goes in as opening stock */
+    private async postOpeningStock(
+        tx: Tx,
+        p: {branchId: string; productId: string; sku: string; actorId: string; variants: VariantInput[]; made: (string | null)[]},
+    ) {
+        const opening = p.variants
+            .map((v, i) => ({variantId: p.made[i], quantity: v.openingStock}))
+            .filter((o): o is {variantId: string; quantity: number} => !!o.variantId && o.quantity > 0);
+        if (!opening.length) return;
+        await inventoryService.applyStockChanges(tx, {
+            branchId: p.branchId,
+            changes: opening.map((o) => ({
+                variantId: o.variantId,
+                productId: p.productId,
+                delta: o.quantity,
+                type: MovementType.ADJUSTMENT_INCREASE,
+            })),
+            reason: 'Opening stock',
+            reference: p.sku,
+            sourceType: StockSourceType.ADJUSTMENT,
+            performedById: p.actorId,
+        });
+    }
+
+    public async update(scope: ShopScope, id: string, data: UpdateShopProduct, actorId?: string) {
         const before = await this.get(scope, id);
         const merged = {
             categoryId: data.categoryId ?? before.categoryId,
@@ -382,7 +477,7 @@ class ShopProductService {
             await shopGstService.assertRateAllowed(before.shopId, data.taxRate);
         }
 
-        const {variants, ...fields} = data;
+        const {variants, rackNo, barcodeParts, ...fields} = data;
         const sku = data.sku ?? before.sku;
         await prisma.$transaction(async (tx) => {
             await tx.product.update({
@@ -395,8 +490,13 @@ class ShopProductService {
                     ...(fields.tags ? {tags: fields.tags.map((t) => t.toLowerCase())} : {}),
                 },
             });
-            // New variants added on edit start at zero; stock comes from bills and adjustments
-            if (variants) await this.syncVariants(tx, id, sku, variants);
+            if (variants) {
+                const made = await this.syncVariants(tx, id, sku, variants, {barcodeParts, rackNo});
+                // Sizes added on edit may bring their qty; existing sizes change through bills and adjustments
+                if (before.branchId && actorId) {
+                    await this.postOpeningStock(tx, {branchId: before.branchId, productId: id, sku, actorId, variants, made});
+                }
+            }
         });
         return {before, after: await this.get(scope, id)};
     }

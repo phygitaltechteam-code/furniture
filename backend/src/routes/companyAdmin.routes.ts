@@ -1,4 +1,5 @@
 import {Router} from 'express';
+import {mountEmployeeHr} from './hr.routes';
 import {
     orgController,
     ecommerceController,
@@ -47,6 +48,7 @@ router.get('/shops/stats', c.shopStats);
 router.get('/shops', c.listShops);
 
 // Employees
+mountEmployeeHr(router);
 router.route('/employees').get(c.listEmployees).post(c.createEmployee);
 router.route('/employees/:id').get(c.getEmployee).patch(c.updateEmployee);
 

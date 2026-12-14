@@ -15,12 +15,14 @@ import {
   StockItemRow,
   AdjustStockPayload,
   PhysicalStockCountItem,
+  MovementClass,
 } from '@/types/stock';
 import {
   Search,
   Plus,
   SlidersHorizontal,
   ClipboardCheck,
+  ScanLine,
   ChevronDown,
   X,
   AlertCircle,
@@ -30,6 +32,13 @@ import {
   ArrowUpDown,
   Barcode,
 } from 'lucide-react';
+
+const MOVEMENT_STYLE: Record<MovementClass, string> = {
+  FAST: 'bg-emerald-50 text-emerald-700',
+  NORMAL: 'bg-stone-100 text-stone-600',
+  SLOW: 'bg-amber-50 text-amber-700',
+  DEAD: 'bg-rose-50 text-rose-700',
+};
 
 interface StockPageProps {
   panel?: 'shop-admin' | 'branch-admin';
@@ -202,12 +211,23 @@ export default function StockPage({panel = 'shop-admin'}: StockPageProps) {
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2.5 flex-wrap">
+          {panel === 'shop-admin' && (
+          <button
+            onClick={() => navigate({to: '/shop-admin/stock-count'})}
+            className="flex items-center gap-2 rounded-md border border-[#5B3A29] bg-white px-4 py-2 text-sm font-semibold text-[#5B3A29] shadow-sm hover:bg-stone-50 transition-colors"
+            title="Scan labels with a phone, save as draft, finalise later"
+          >
+            <ScanLine size={14} />
+            Scan Stock Count
+          </button>
+          )}
+
           <button
             onClick={openAuditModal}
             className="flex items-center gap-2 rounded-md border border-[#5B3A29] bg-white px-4 py-2 text-sm font-semibold text-[#5B3A29] shadow-sm hover:bg-stone-50 transition-colors"
           >
             <ClipboardCheck size={14} />
-            Physical Stock Count
+            Quick Count
           </button>
 
           <button
@@ -288,13 +308,25 @@ export default function StockPage({panel = 'shop-admin'}: StockPageProps) {
         {/* Card 5: SLOW MOVERS */}
         <div className="rounded-lg border border-stone-200/90 bg-white p-4 shadow-sm">
           <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-            SLOW MOVERS
+            FAST / SLOW / DEAD
           </div>
           <div className="mt-2 text-2xl font-serif font-bold text-stone-900 tracking-tight">
-            {metrics?.slowCount ?? '—'}
+            {metrics ? (
+              <>
+                <span className="text-emerald-700">{metrics.fastCount}</span>
+                <span className="text-stone-300"> / </span>
+                <span className="text-amber-700">{metrics.slowCount}</span>
+                <span className="text-stone-300"> / </span>
+                <span className="text-rose-700">{metrics.deadCount}</span>
+              </>
+            ) : (
+              '—'
+            )}
           </div>
           <div className="mt-1 text-xs text-stone-500">
-            {metrics ? `No sale in ${metrics.slowDays} days` : '—'}
+            {metrics
+              ? `Avg age ${metrics.avgAgeDays ?? '—'}d · ${metrics.aging.d180plus} older than 180d`
+              : '—'}
           </div>
         </div>
       </div>
@@ -372,6 +404,17 @@ export default function StockPage({panel = 'shop-admin'}: StockPageProps) {
               }`}
             >
               Damaged
+            </button>
+
+            <button
+              onClick={() => setActiveTab('FAST_MOVING')}
+              className={`pb-2 text-xs font-semibold uppercase tracking-wider transition-colors relative whitespace-nowrap ${
+                activeTab === 'FAST_MOVING'
+                  ? 'text-[#5B3A29] border-b-2 border-[#5B3A29] font-bold'
+                  : 'text-stone-500 hover:text-stone-800'
+              }`}
+            >
+              Fast Moving
             </button>
 
             <button
@@ -460,19 +503,22 @@ export default function StockPage({panel = 'shop-admin'}: StockPageProps) {
                 <th className="px-3 py-3.5 text-center">± ADJUST</th>
                 <th className="px-3 py-3.5 text-center">± PRODUCTION</th>
                 <th className="px-3 py-3.5 text-center font-bold text-stone-700">CLOSING</th>
+                <th className="px-3 py-3.5 text-center" title="Days the oldest piece in stock has been here">AGE</th>
+                <th className="px-3 py-3.5 text-center">SOLD 30D</th>
+                <th className="px-3 py-3.5 text-center">MOVEMENT</th>
                 <th className="px-5 py-3.5 text-right">VALUE (COST)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-xs text-stone-400">
+                  <td colSpan={14} className="py-12 text-center text-xs text-stone-400">
                     Loading live stock movements...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-xs text-stone-400">
+                  <td colSpan={14} className="py-12 text-center text-xs text-stone-400">
                     No items found for the selected tab and filters.
                   </td>
                 </tr>
@@ -609,6 +655,21 @@ export default function StockPage({panel = 'shop-admin'}: StockPageProps) {
                         <span className="text-amber-700 font-bold">{row.closing}</span>
                       ) : (
                         row.closing
+                      )}
+                    </td>
+
+                    {/* Age, sold in 30 days, movement class */}
+                    <td className="px-3 py-3.5 text-center font-mono text-stone-600" title={row.lastSaleAt ? `Last sale ${new Date(row.lastSaleAt).toLocaleDateString('en-IN')}` : 'Never sold'}>
+                      {row.ageDays === null ? <span className="text-stone-300">—</span> : `${row.ageDays}d`}
+                    </td>
+                    <td className="px-3 py-3.5 text-center font-mono">
+                      {row.sold30 > 0 ? row.sold30 : <span className="text-stone-300">—</span>}
+                    </td>
+                    <td className="px-3 py-3.5 text-center">
+                      {row.movement ? (
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${MOVEMENT_STYLE[row.movement]}`}>{row.movement}</span>
+                      ) : (
+                        <span className="text-stone-300">—</span>
                       )}
                     </td>
 

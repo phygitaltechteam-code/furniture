@@ -1,7 +1,6 @@
 import {Column, ConfirmDialog, GenericTable} from '@/components/Forms';
 import ListToolbar from '@/components/Org/ListToolbar';
 import {PageHeader} from '@/components/ui';
-import BillDetailsModal from '@/components/Bills/BillDetailsModal';
 import BillFormModal from '@/components/Bills/BillFormModal';
 import BillStatusBadge from '@/components/Bills/BillStatusBadge';
 import NewReturnModal from '@/components/CreditNotes/NewReturnModal';
@@ -19,7 +18,7 @@ import {
 import useCurrentUser from '@/hooks/useCurrentUser';
 import {Bill, BillKind, BillListParams, BillStatus} from '@/types/bill';
 import {getErrorMessage} from '@/utils/axios';
-import {Link, useSearch} from '@tanstack/react-router';
+import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {
   Ban,
   CheckCircle2,
@@ -28,6 +27,7 @@ import {
   IndianRupee,
   Pencil,
   Plus,
+  Printer,
   ShieldCheck,
   Trash2,
   Undo2,
@@ -77,6 +77,14 @@ const EditBill = ({
 
 export default function BillsPage({panel, kind}: Props) {
   const isPurchase = kind === 'purchase';
+  const navigate = useNavigate();
+  // A bill opens full screen, without the sidebar (Phase 4)
+  const openSales = (b: Bill, print = false) =>
+    navigate({
+      to: `/shop-admin/${kind}-bills/$billId` as never,
+      params: {billId: b.id} as never,
+      search: (print ? {print: 1} : {}) as never,
+    });
   const label = isPurchase ? 'Purchase Bills' : 'Sales Bills';
   const list = useListState();
   const [from, setFrom] = useState('');
@@ -113,7 +121,6 @@ export default function BillsPage({panel, kind}: Props) {
 
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [viewingId, setViewingId] = useState<string | null>(null);
   const [toConfirm, setToConfirm] = useState<Bill | null>(null);
   const [toCancel, setToCancel] = useState<Bill | null>(null);
   const [toDelete, setToDelete] = useState<Bill | null>(null);
@@ -269,12 +276,13 @@ export default function BillsPage({panel, kind}: Props) {
             ? 'No matching bills'
             : `No ${label.toLowerCase()} yet`
         }
-        onRowClick={(b) => setViewingId(b.id)}
-        rowActions={(b) => [
+        onRowClick={(b) => openSales(b)}
+        rowActions={(b) =>
+          isPurchase ? [
           {
-            label: 'View',
+            label: 'Open bill',
             icon: <Eye size={16} />,
-            onClick: () => setViewingId(b.id),
+            onClick: () => openSales(b),
           },
           ...(b.status !== 'CANCELLED'
             ? [
@@ -346,6 +354,31 @@ export default function BillsPage({panel, kind}: Props) {
                   onClick: () => setToDelete(b),
                 },
               ]),
+        ] : [
+          // Sales: few actions; cancelling replaces deleting (Phase 4)
+          {label: 'Open bill', icon: <Eye size={16} />, onClick: () => openSales(b)},
+          ...(b.status === 'CONFIRMED'
+            ? [
+                {label: 'Print', icon: <Printer size={16} />, onClick: () => openSales(b, true)},
+                {label: 'Return items', icon: <Undo2 size={16} />, onClick: () => setReturning(b.billNumber)},
+              ]
+            : []),
+          ...(b.status === 'CONFIRMED' && b.balanceDue > 0
+            ? [{label: 'Collect due', icon: <IndianRupee size={16} />, onClick: () => setPaying(b)}]
+            : []),
+          ...(b.status === 'DRAFT'
+            ? [{label: 'Confirm', icon: <CheckCircle2 size={16} />, onClick: () => setToConfirm(b)}]
+            : []),
+          ...(b.status !== 'CANCELLED'
+            ? [
+                {
+                  label: 'Cancel bill',
+                  icon: <Ban size={16} />,
+                  tone: 'danger' as const,
+                  onClick: () => setToCancel(b),
+                },
+              ]
+            : []),
         ]}
         pagination={data?.pagination}
         onPageChange={list.setPage}
@@ -401,6 +434,7 @@ export default function BillsPage({panel, kind}: Props) {
               <option value="PART_CREDIT">Part credit</option>
               <option value="CREDIT">Credit</option>
             </select>
+            {isPurchase && (
             <label className="flex items-center gap-1.5 text-xs text-espresso">
               <input
                 type="checkbox"
@@ -412,6 +446,7 @@ export default function BillsPage({panel, kind}: Props) {
               />
               Delete asked
             </label>
+            )}
           </ListToolbar>
         }
       />
@@ -434,14 +469,6 @@ export default function BillsPage({panel, kind}: Props) {
           kind={kind}
           id={editingId}
           onClose={() => setEditingId(null)}
-        />
-      )}
-      {viewingId && (
-        <BillDetailsModal
-          panel={panel}
-          kind={kind}
-          billId={viewingId}
-          onClose={() => setViewingId(null)}
         />
       )}
 

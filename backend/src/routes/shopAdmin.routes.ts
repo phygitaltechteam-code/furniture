@@ -30,10 +30,12 @@ import {
     ownerOnly,
     verifyJWT,
 } from '@middlewares/index';
+import stockCount from '../controllers/stockCount.controller';
 import {mountPromotions} from './promotion.routes';
 import {mountBills} from './bill.routes';
 import {mountShopOps} from './shopOps.routes';
 import {mountStaffCash} from './staffCash.routes';
+import {mountCategoryStats, mountEmployeeHr, mountMoneyAccounts} from './hr.routes';
 
 /**
  * Every shop route, without sign-in checks. Mounted twice:
@@ -43,6 +45,7 @@ import {mountStaffCash} from './staffCash.routes';
 const router = Router();
 
 // ---- Employees ----
+mountEmployeeHr(router);
 router.route('/employees').get(c.listEmployees).post(c.createEmployee);
 router.route('/employees/:id').get(c.getEmployee).patch(c.updateEmployee);
 
@@ -52,6 +55,8 @@ router.post('/users/:id/revoke-sessions', c.revokeSessions);
 // ---- 1. Categories and 2. Subcategories: one list for the whole company (D-02),
 // so only the owner (company admin in shop mode) changes them; shops and staff read
 router.get('/categories/options', m.categoryOptions);
+mountCategoryStats(router);
+mountMoneyAccounts(router);
 // Brands of the company (and platform-wide ones) for the product form
 router.get('/brands/options', catalogController.brandOptions);
 // Business analytics of the branch (sales trend, top products, dues…)
@@ -80,6 +85,9 @@ router.get('/settings', companySettingsController.get);
 // ---- 5. Products ----
 // Create takes form data: the product fields and its photos in one request
 router.route('/products').get(p.listProducts).post(imageUpload.array('images', 8), p.createProduct);
+// Fill the product form from one photo (Claude), and preview barcodes; before /products/:id
+router.route('/products/ai-fill').get(p.aiFillStatus).post(imageUpload.single('image'), p.aiFill);
+router.post('/products/barcodes/preview', p.previewBarcodes);
 router.route('/products/:id').get(p.getProduct).patch(p.updateProduct).delete(p.deleteProduct);
 router.post('/products/:id/images', imageUpload.array('images', 8), p.uploadImages);
 router.route('/products/:id/images/:imageId').patch(p.updateImage).delete(p.deleteImage);
@@ -103,6 +111,7 @@ router.route('/quotations').get(q.list).post(q.create);
 router.route('/quotations/:id').get(q.get).patch(q.update).delete(q.remove);
 router.patch('/quotations/:id/status', q.setStatus);
 router.get('/quotations/:id/bill-draft', q.billDraft);
+router.post('/quotations/:id/follow-ups', q.followUp);
 
 // ---- Manufacturing: work orders (raw material -> stages -> QC -> stock / customer) ----
 router.get('/work-orders/options', mfg.options);
@@ -154,6 +163,7 @@ router.get('/suppliers', supplierController.listSuppliers);
 router.post('/suppliers', supplierController.createSupplier);
 router.get('/suppliers/next-receipt', supplierController.getNextReceipt);
 router.get('/suppliers/:id/ledger', supplierController.getSupplierLedger);
+router.get('/suppliers/:id/history', supplierController.getSupplierHistory);
 router.post('/suppliers/payment', supplierController.recordPayment);
 
 
@@ -161,6 +171,12 @@ router.post('/suppliers/payment', supplierController.recordPayment);
 router.get('/stock/summary', stockController.getStockSummary);
 router.post('/stock/adjust', stockController.adjustStock);
 router.post('/stock/physical-count', stockController.recordPhysicalStockCount);
+// Physical stock count: draft while scanning (any phone), then finalise
+router.route('/stock-counts').get(stockCount.list).post(stockCount.create);
+router.route('/stock-counts/:id').get(stockCount.get).patch(stockCount.update).delete(stockCount.discard);
+router.post('/stock-counts/:id/scan', stockCount.scan);
+router.post('/stock-counts/:id/lines', stockCount.setLine);
+router.post('/stock-counts/:id/finalize', stockCount.finalize);
 
 // ---- Stock Adjustments (Dedicated Page) ----
 router.get('/stock-adjustments/next-number', stockAdjustmentController.getNextAdjustmentNumber);
@@ -188,6 +204,7 @@ mountShopOps(router);
 
 // Profit & loss of this shop
 router.get('/reports/pnl', branchReportsController.getShopPnl);
+router.get('/reports/purchases', branchReportsController.getPurchases);
 
 // ---- Staff & rights, cash book & day close, stock transfer ----
 mountStaffCash(router);
@@ -217,6 +234,8 @@ ownerRoutes.get('/transfers/:id/sources', ownerOnly, stockTransferController.bra
 ownerRoutes.post('/transfers/:id/decision', ownerOnly, stockTransferController.branch.decide);
 // Shop settings: the shop login and the owner in shop mode, never employees
 ownerRoutes.patch('/gst-rule', shopGstController.update);
+// Billing switches (discount, credit) and the other company rules: the owner in shop mode
+ownerRoutes.patch('/settings', ownerOnly, companySettingsController.update);
 
 // Only the shop login and the company admin in shop mode (D-08): a company admin
 // works in one of their shops via X-Shop-Id (companyAdminShopMode). The super

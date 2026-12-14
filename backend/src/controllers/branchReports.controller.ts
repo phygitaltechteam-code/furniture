@@ -3,6 +3,21 @@ import {catchAsync, ApiError, ApiResponse} from '@utils/index';
 import httpStatus from 'http-status';
 import branchReportsService, {pnlQuerySchema} from '../services/branchReports.service';
 import prisma from '../client';
+import {z} from 'zod';
+import purchaseReportService from '../services/purchaseReport.service';
+
+/** Branch login: its branch; shop login (or an employee of it): its own shop */
+const reportScope = async (req: Request) => {
+    const {companyId, branchId, shopId} = req.user;
+    if (companyId && shopId) {
+        const shop = await prisma.shop.findFirst({where: {id: shopId, companyId}, select: {branchId: true}});
+        if (shop) return {companyId, branchId: shop.branchId, shopId};
+    }
+    if (companyId && branchId) return {companyId, branchId};
+    throw new ApiError(httpStatus.FORBIDDEN, 'No branch or shop is linked to this account');
+};
+
+const supplierFilter = z.object({supplier: z.string().trim().max(120).optional()});
 
 const branchOf = (req: Request) => {
     const {companyId, branchId} = req.user;
@@ -43,8 +58,18 @@ const getShopPnl = catchAsync(async (req, res) => {
     return ok(res, data, 'Report fetched successfully');
 });
 
+/** Purchases of the range: totals, bills, supplier-wise and product-wise */
+const getPurchases = catchAsync(async (req, res) => {
+    const range = pnlQuerySchema.parse(req.query);
+    const {supplier} = supplierFilter.parse(req.query);
+    const data = await purchaseReportService.report(await reportScope(req), {...range, supplier: supplier || undefined});
+    return ok(res, data, 'Purchase report fetched successfully');
+});
+
 export default {
     getPnl,
     getShopPnl,
+    getPurchases,
+    reportScope,
 };
 

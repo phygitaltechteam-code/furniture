@@ -35,6 +35,13 @@ export const Route = createFileRoute('/products')({
     minDiscount: num(s.minDiscount),
     inStock: bool(s.inStock),
     newOnly: bool(s.newOnly),
+    size: str(s.size),
+    city: str(s.city),
+    minRating: num(s.minRating),
+    maxLength: num(s.maxLength),
+    minWarranty: num(s.minWarranty),
+    installation: bool(s.installation),
+    noAssembly: bool(s.noAssembly),
     sort: SORTS.some((o) => o.value === s.sort) ? String(s.sort) : undefined,
     page: num(s.page),
   }),
@@ -71,6 +78,8 @@ function ProductsPage() {
   const navigate = useNavigate({from: '/products'});
   const {data, isLoading, isFetching, error, refetch} = useProducts({...search, limit: 20});
   const [drawer, setDrawer] = useState(false);
+  const [fit, setFit] = useState(search.maxLength?.toString() ?? '');
+  useEffect(() => setFit(search.maxLength?.toString() ?? ''), [search.maxLength]);
   const [price, setPrice] = useState({min: search.priceMin?.toString() ?? '', max: search.priceMax?.toString() ?? ''});
   useEffect(() => setPrice({min: search.priceMin?.toString() ?? '', max: search.priceMax?.toString() ?? ''}), [search.priceMin, search.priceMax]);
 
@@ -105,6 +114,15 @@ function ProductsPage() {
       : []),
     ...(search.minDiscount ? [{label: `${search.minDiscount}% off or more`, remove: {minDiscount: undefined}}] : []),
     ...(search.inStock ? [{label: 'In stock', remove: {inStock: undefined}}] : []),
+    ...list(search.size).map((v) => ({label: v, remove: {size: toggleIn(search.size, v)}})),
+    ...list(search.city).map((v) => ({label: `Ships from ${v}`, remove: {city: toggleIn(search.city, v)}})),
+    ...(search.minRating ? [{label: `${search.minRating}★ & above`, remove: {minRating: undefined}}] : []),
+    ...(search.maxLength ? [{label: `Fits ${search.maxLength} cm`, remove: {maxLength: undefined}}] : []),
+    ...(search.minWarranty
+      ? [{label: `${search.minWarranty / 12}+ yr warranty`, remove: {minWarranty: undefined}}]
+      : []),
+    ...(search.installation ? [{label: 'Free installation', remove: {installation: undefined}}] : []),
+    ...(search.noAssembly ? [{label: 'No assembly needed', remove: {noAssembly: undefined}}] : []),
   ];
   const clearAll = () =>
     navigate({search: {q: search.q, category: search.q ? undefined : search.category, sort: search.sort}});
@@ -197,6 +215,96 @@ function ProductsPage() {
               );
             })}
           </div>
+        </Group>
+      )}
+      {!!f.sizes?.length && (f.sizes.length > 1 || f.sizes[0].value !== 'Standard') && (
+        <Group title="Size / seating">
+          <div className="flex flex-wrap gap-1.5">
+            {f.sizes
+              .filter((x) => x.value !== 'Standard')
+              .map((x) => {
+                const on = list(search.size).includes(x.value);
+                return (
+                  <button
+                    key={x.value}
+                    type="button"
+                    onClick={() => set({size: toggleIn(search.size, x.value)})}
+                    aria-pressed={on}
+                    className={`min-h-[34px] rounded-full border px-3 py-1 text-xs ${on ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink-soft hover:border-brand'}`}
+                  >
+                    {x.value} <span className={on ? 'text-white/70' : 'text-ink-faint'}>{x.count}</span>
+                  </button>
+                );
+              })}
+          </div>
+        </Group>
+      )}
+      <Group title="Fits in my space">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            set({maxLength: num(fit)});
+          }}
+        >
+          <input
+            value={fit}
+            onChange={(e) => setFit(e.target.value.replace(/\D/g, ''))}
+            placeholder="Space length"
+            inputMode="numeric"
+            className="w-full rounded border border-line px-2 py-1.5 text-sm"
+            aria-label="Longest side in cm"
+          />
+          <span className="text-xs text-ink-faint">cm</span>
+          <button className="rounded border border-line px-2 py-1.5 text-xs font-semibold hover:border-brand">Go</button>
+        </form>
+        <p className="mt-1 text-[11px] text-ink-faint">Shows pieces whose longest side fits. Measure your wall or corner.</p>
+      </Group>
+      {!!f.ratings?.some((r) => r.count > 0) && (
+        <Group title="Customer rating">
+          {f.ratings.map((r) => (
+            <label key={r.value} className="flex cursor-pointer items-center gap-2 py-1 text-sm text-ink-soft">
+              <input
+                type="radio"
+                name="rating"
+                checked={search.minRating === r.value}
+                onChange={() => set({minRating: r.value})}
+                className="accent-brand"
+              />
+              {r.value}★ & above <span className="text-ink-faint">({r.count})</span>
+            </label>
+          ))}
+        </Group>
+      )}
+      <Group title="Warranty">
+        {[12, 36, 60].map((m) => (
+          <label key={m} className="flex cursor-pointer items-center gap-2 py-1 text-sm text-ink-soft">
+            <input
+              type="radio"
+              name="warranty"
+              checked={search.minWarranty === m}
+              onChange={() => set({minWarranty: m})}
+              className="accent-brand"
+            />
+            {m / 12} year{m > 12 ? 's' : ''} or more
+          </label>
+        ))}
+      </Group>
+      <Group title="Services">
+        <Check checked={!!search.installation} onChange={() => set({installation: search.installation ? undefined : true})}>
+          Free installation
+        </Check>
+        <Check checked={!!search.noAssembly} onChange={() => set({noAssembly: search.noAssembly ? undefined : true})}>
+          No assembly needed
+        </Check>
+      </Group>
+      {!!f.cities && f.cities.length > 1 && (
+        <Group title="Ships from">
+          {f.cities.map((c) => (
+            <Check key={c.value} checked={list(search.city).includes(c.value)} onChange={() => set({city: toggleIn(search.city, c.value)})}>
+              {c.value} <span className="text-ink-faint">({c.count})</span>
+            </Check>
+          ))}
         </Group>
       )}
       <Group title="Discount">

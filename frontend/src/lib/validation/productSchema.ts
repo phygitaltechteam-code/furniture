@@ -18,6 +18,8 @@ const variant = z.object({
   sellingPrice: optionalPrice('Variant Price'),
   wholesalePrice: optionalPrice('Variant Wholesale'),
   isActive: z.boolean(),
+  /** New variants: opening stock in the branch (blank = 0) */
+  openingStock: field({label: 'Qty', kind: 'quantity', required: false}),
   // Shown in the table only; not sent
   available: z.number().optional(),
 });
@@ -137,6 +139,7 @@ export const EMPTY_PRODUCT: ProductValues = {
       sellingPrice: '',
       wholesalePrice: '',
       isActive: true,
+      openingStock: '',
     },
   ],
 };
@@ -155,6 +158,10 @@ export const toProductBody = (v: ProductOutput) => {
       .map((t) => t.trim())
       .filter(Boolean),
     warrantyMonths: rest.warrantyMonths ?? 0,
-    variants: variants.map(({available, ...row}) => row),
+    // Qty only for variants being created; saved ones change through bills and adjustments
+    variants: variants.map(({available, openingStock, ...row}) => ({
+      ...row,
+      ...(row.id ? {} : {openingStock: openingStock ?? 0}),
+    })),
   };
 };

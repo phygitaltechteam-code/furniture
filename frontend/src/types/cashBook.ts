@@ -24,8 +24,22 @@ export type CashRow = {
   balance: number;
 };
 
+export type CashShift = {
+  id: string;
+  label: string;
+  status: 'OPEN' | 'CLOSED';
+  openedAt: string;
+  closedAt: string | null;
+  openedBy: string | null;
+  closedBy: string | null;
+  openingCash: number;
+  closingCash: number | null;
+  difference: number | null;
+};
+
 export type CashSession = {
   id: string;
+  shiftName: string | null;
   status: 'OPEN' | 'CLOSED';
   openedAt: string;
   openedBy: string | null;
@@ -46,6 +60,8 @@ export type CashBookDay = {
   date: string;
   isToday: boolean;
   session: CashSession | null;
+  /** Every counter session (shift) of the day, oldest first */
+  shifts: CashShift[];
   lastFloat: number | null;
   denominations: number[];
   rows: CashRow[];
@@ -78,4 +94,6 @@ export type CloseDayPayload = {
   depositAmount: number;
   keptFloat: number;
   differenceReason?: string;
+  /** Who counted the drawer and closed the shift */
+  closedByName: string;
 };

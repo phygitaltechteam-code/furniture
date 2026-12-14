@@ -362,6 +362,9 @@ class CreditNoteService {
         switch (tab) {
             case 'NEEDS_APPROVAL':
                 return {status: CreditNoteStatus.PENDING_APPROVAL};
+            // Every finished return, whatever the customer got back
+            case 'DONE':
+                return {status: CreditNoteStatus.APPROVED};
             case 'EXCHANGE':
                 return {settlement: ReturnSettlement.EXCHANGE, status: CreditNoteStatus.APPROVED};
             case 'STORE_CREDIT':
@@ -492,6 +495,7 @@ class CreditNoteService {
             tabs: {
                 all: tabs.reduce((n, t) => n + t._count._all, 0),
                 needsApproval: tabCount(CreditNoteStatus.PENDING_APPROVAL),
+                done: tabCount(CreditNoteStatus.APPROVED),
                 exchange: tabCount(CreditNoteStatus.APPROVED, ReturnSettlement.EXCHANGE),
                 storeCredit: tabCount(CreditNoteStatus.APPROVED, ReturnSettlement.STORE_CREDIT),
                 refunded: tabCount(CreditNoteStatus.APPROVED, ReturnSettlement.REFUND),

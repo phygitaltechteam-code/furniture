@@ -44,11 +44,14 @@ const RULES: Record<string, Rule> = {
     inventory: {read: ['stock', 'billing', 'products'], write: ['stock']},
     stock: only('stock'),
     'stock-adjustments': only('stock'),
+    'stock-counts': only('stock'),
     transfers: only('stock'),
     'barcode-labels': {read: ['stock', 'purchase'], write: ['stock', 'purchase']},
 
     'cash-book': only('accounts'),
     expenses: only('accounts'),
+    // Account master; payment forms in other modules pick accounts from it
+    'money-accounts': {read: ['accounts', 'purchase'], write: ['accounts']},
 
     reports: only('reports'),
 

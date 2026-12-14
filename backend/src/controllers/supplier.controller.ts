@@ -4,6 +4,8 @@ import catchAsync from '../utils/catchAsync';
 import ApiError from '../utils/ApiError';
 import prisma from '../client';
 import supplierService from '../services/supplier.service';
+import purchaseReportService from '../services/purchaseReport.service';
+import {pnlQuerySchema} from '../services/branchReports.service';
 import { createSupplierSchema, recordSupplierPaymentSchema } from '../validations/supplier.validation';
 
 // Suppliers belong to a branch: a shop login uses its shop's branch
@@ -33,6 +35,14 @@ export const getSupplierLedger = catchAsync(async (req: Request, res: Response) 
   const scope = await resolveScope(req);
   const { id } = req.params;
   const data = await supplierService.getSupplierLedger(scope, id);
+  res.status(httpStatus.OK).json({ success: true, data });
+});
+
+/** Purchase history of one supplier for a date range (default: this month) */
+export const getSupplierHistory = catchAsync(async (req: Request, res: Response) => {
+  const scope = await resolveScope(req);
+  const range = pnlQuerySchema.parse(req.query);
+  const data = await purchaseReportService.supplierHistory(scope, req.params.id, range);
   res.status(httpStatus.OK).json({ success: true, data });
 });
 

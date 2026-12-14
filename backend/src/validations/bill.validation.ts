@@ -93,7 +93,31 @@ const purchaseFields = {
     amountPaid: money('Amount Paid').optional(),
     paymentMode: paymentMode.default('CASH'),
     dueDate,
-    items: items({unitCost: money('Unit Cost'), taxRate}),
+    items: items({
+        unitCost: money('Unit Cost'),
+        taxRate,
+        // Bought by weight: total kg and rate per kg; the server works out the cost per piece
+        weightKg: z.preprocess(
+            emptyToUndefined,
+            z.coerce
+                .number({invalid_type_error: 'Enter a valid Weight'})
+                .positive('Weight must be more than 0')
+                .max(1_000_000, 'Weight is too large')
+                .transform((v) => Math.round(v * 1000) / 1000)
+                .optional(),
+        ),
+        ratePerKg: z.preprocess(emptyToUndefined, money('Rate per kg').optional()),
+    }).superRefine((list, ctx) =>
+        list.forEach((l, i) => {
+            if ((l.weightKg === undefined) !== (l.ratePerKg === undefined)) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: [i, l.weightKg === undefined ? 'weightKg' : 'ratePerKg'],
+                    message: 'Enter both the weight (kg) and the rate per kg',
+                });
+            }
+        }),
+    ),
 };
 
 export const PAYMENT_METHODS = ['CASH', 'CARD', 'UPI', 'CREDIT'] as const;
@@ -109,6 +133,8 @@ const salesFields = {
     quotationId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid quotation').optional()),
     customerName: text('Customer Name', 120),
     customerPhone: field({label: 'Customer Phone', kind: 'phone', required: false}),
+    /** Optional; printed on the bill and saved on a new customer */
+    customerAddress: text('Customer Address', 300),
     customerGstin: field({label: 'Customer GSTIN', kind: 'gstin', required: false}),
     salesmanId: z.preprocess(
         emptyToUndefined,

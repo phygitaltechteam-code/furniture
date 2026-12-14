@@ -32,7 +32,6 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  Eye,
   FileText,
   Filter,
   IndianRupee,
@@ -242,19 +241,7 @@ export default function ShopOrdersPage({panel}: Props) {
     {
       header: 'Actions',
       render: (o) => (
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedOrder(o);
-              setIsDetailsOpen(true);
-            }}
-            className="rounded p-1.5 text-outline hover:bg-ivory-200 hover:text-espresso"
-            title="View Order Details"
-          >
-            <Eye size={16} />
-          </button>
-
+        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           {canAct && (
             <button
               type="button"
@@ -366,7 +353,8 @@ export default function ShopOrdersPage({panel}: Props) {
         ) : (
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             setSelectedReturn(r);
             setIsReturnModalOpen(true);
           }}
@@ -614,6 +602,14 @@ export default function ShopOrdersPage({panel}: Props) {
           fetching={isReturnsFetching}
           onRetry={() => refetchReturns()}
           emptyIcon={<RotateCcw size={24} />}
+          onRowClick={
+            canAct
+              ? (r) => {
+                  setSelectedReturn(r);
+                  setIsReturnModalOpen(true);
+                }
+              : undefined
+          }
           emptyTitle="No return requests found"
           pagination={returnsData?.pagination}
           onPageChange={setPage}
@@ -627,6 +623,10 @@ export default function ShopOrdersPage({panel}: Props) {
           fetching={isOrdersFetching}
           onRetry={() => refetchOrders()}
           emptyIcon={<ShoppingBag size={24} />}
+          onRowClick={(o) => {
+            setSelectedOrder(o);
+            setIsDetailsOpen(true);
+          }}
           emptyTitle="No orders found matching criteria"
           pagination={ordersData?.pagination}
           onPageChange={setPage}

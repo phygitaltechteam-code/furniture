@@ -6,13 +6,14 @@ import {invalidateStock} from './bill';
 
 export const CASH_BOOK_KEYS = {
   all: ['cash-book'] as const,
-  day: (panel: string, date?: string) => [...CASH_BOOK_KEYS.all, panel, date ?? 'today'] as const,
+  day: (panel: string, date?: string, sessionId?: string) =>
+    [...CASH_BOOK_KEYS.all, panel, date ?? 'today', sessionId ?? 'latest'] as const,
 };
 
-export const useCashBook = (panel: string, date?: string) =>
+export const useCashBook = (panel: string, date?: string, sessionId?: string) =>
   useQuery({
-    queryKey: CASH_BOOK_KEYS.day(panel, date),
-    queryFn: () => getCashBook(panel, date),
+    queryKey: CASH_BOOK_KEYS.day(panel, date, sessionId),
+    queryFn: () => getCashBook(panel, date, sessionId),
     select: (res) => res.data,
   });
 

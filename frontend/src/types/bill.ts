@@ -26,7 +26,16 @@ export interface BillItemVariant {
   variantName: string;
   finish: string;
   finishHex?: string | null;
-  product: {id: string; name: string; sku: string; images: {url: string}[]};
+  /** Weight of one piece of this size (kg) */
+  weightKg?: number | null;
+  product: {
+    id: string;
+    name: string;
+    sku: string;
+    images: {url: string}[];
+    buyByWeight?: boolean;
+    weightKg?: number | null;
+  };
 }
 
 export interface BillItem {
@@ -39,6 +48,9 @@ export interface BillItem {
   // purchase
   unitCost?: number;
   totalCost?: number;
+  /** Bought by weight: total kg and the rate per kg */
+  weightKg?: number | null;
+  ratePerKg?: number | null;
   // sales
   unitPrice?: number;
   discount?: number;
@@ -129,6 +141,7 @@ export interface Bill {
   // sales
   customerName?: string | null;
   customerPhone?: string | null;
+  customerAddress?: string | null;
   billType?: SalesBillType | null;
   customerGstin?: string | null;
   salesman?: {id: string; fullname: string} | null;
@@ -213,6 +226,8 @@ export interface BillLinePayload {
   quantity: number;
   taxRate: number;
   unitCost?: number;
+  weightKg?: number;
+  ratePerKg?: number;
   unitPrice?: number;
   discount?: number;
 }
@@ -231,6 +246,7 @@ export interface BillPayload {
   supplierPhone?: string;
   customerName?: string;
   customerPhone?: string;
+  customerAddress?: string;
   paymentMethod?: PaymentMethod;
   /** sales: split payment; omitted = whole bill in paymentMethod */
   payments?: {mode: PaymentMethod; amount: number; reference?: string}[];

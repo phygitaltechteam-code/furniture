@@ -43,6 +43,10 @@ export interface Quotation {
   totalAmount: number;
   terms: string | null;
   notes: string | null;
+  nextFollowUpAt: string | null;
+  lastFollowUpAt: string | null;
+  followUpCount: number;
+  followUps?: QuotationFollowUp[];
   createdAt: string;
   items: QuotationItem[];
   salesBill: {id: string; billNumber: string; totalAmount: number} | null;
@@ -69,6 +73,9 @@ export interface QuotationListItem {
   totalAmount: number;
   itemCount: number;
   expired: boolean;
+  nextFollowUpAt: string | null;
+  lastFollowUpAt: string | null;
+  followUpCount: number;
   salesBill: {id: string; billNumber: string} | null;
 }
 
@@ -83,6 +90,8 @@ export interface QuotationPayload {
   saleType: SaleType;
   validUntil: string;
   extraCharges: number;
+  /** yyyy-mm-dd; '' / null clears it */
+  nextFollowUpAt?: string | null;
   terms?: string;
   notes?: string;
   items: {
@@ -95,6 +104,50 @@ export interface QuotationPayload {
     discount: number;
     taxRate: number;
   }[];
+}
+
+export type FollowUpChannel = 'CALL' | 'WHATSAPP' | 'VISIT' | 'EMAIL' | 'OTHER';
+export type FollowUpOutcome = 'INTERESTED' | 'THINKING' | 'NO_ANSWER' | 'NOT_INTERESTED' | 'OTHER';
+export type FollowUpFilter = 'due' | 'overdue' | 'today' | 'upcoming';
+
+export const CHANNEL_LABEL: Record<FollowUpChannel, string> = {
+  CALL: 'Call',
+  WHATSAPP: 'WhatsApp',
+  VISIT: 'Shop visit',
+  EMAIL: 'Email',
+  OTHER: 'Other',
+};
+
+export const OUTCOME_LABEL: Record<FollowUpOutcome, string> = {
+  INTERESTED: 'Interested',
+  THINKING: 'Still thinking',
+  NO_ANSWER: 'No answer',
+  NOT_INTERESTED: 'Not interested',
+  OTHER: 'Other',
+};
+
+export interface QuotationFollowUp {
+  id: string;
+  channel: FollowUpChannel;
+  outcome: FollowUpOutcome;
+  note: string | null;
+  nextFollowUpAt: string | null;
+  createdByName: string | null;
+  createdAt: string;
+}
+
+export interface FollowUpPayload {
+  channel: FollowUpChannel;
+  outcome: FollowUpOutcome;
+  note?: string;
+  nextFollowUpAt?: string | null;
+  status?: 'SENT' | 'ACCEPTED' | 'REJECTED';
+}
+
+export interface FollowUpCounts {
+  overdue: number;
+  today: number;
+  upcoming: number;
 }
 
 export interface QuotationBillDraft {

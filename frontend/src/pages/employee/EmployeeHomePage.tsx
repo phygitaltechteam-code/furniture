@@ -12,7 +12,8 @@ const MODULE_HOME: Record<ShopModule, {to: string; label: string}[]> = {
     {to: '/shop-admin/sales-bills', label: 'Sales bills'},
     {to: '/shop-admin/sales-returns', label: 'Sales returns'},
   ],
-  orders: [{to: '/shop-admin/orders', label: 'Online orders'}],
+  // Online store switched off for now; was [{to: '/shop-admin/orders', label: 'Online orders'}]
+  orders: [],
   customers: [
     {to: '/shop-admin/customers', label: 'Customers'},
     {to: '/shop-admin/credit', label: 'Credit & dues'},
@@ -45,8 +46,9 @@ const MODULE_HOME: Record<ShopModule, {to: string; label: string}[]> = {
 /** Employee home: who they are, where they work and what they can open */
 export default function EmployeeHomePage() {
   const {data: me, isLoading} = useCurrentUser();
+  // A module with no screens (online orders, while the store is off) is not shown
   const modules = SHOP_MODULES.map((m) => ({...m, level: levelOf(me?.permissions, m.key)})).filter(
-    (m) => m.level !== 'none',
+    (m) => m.level !== 'none' && MODULE_HOME[m.key].length > 0,
   );
 
   const details: [string, string | null | undefined][] = [

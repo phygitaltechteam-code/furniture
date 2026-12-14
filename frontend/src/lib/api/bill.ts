@@ -110,6 +110,7 @@ export interface CustomerSuggestion {
   creditDays: number;
   gstin: string | null;
   businessName: string | null;
+  address?: string | null;
 }
 
 // sales-bills/customers: plain /customers is also the shop customer list route

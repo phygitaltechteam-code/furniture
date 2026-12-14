@@ -111,6 +111,7 @@ export interface Account {
   jobTitle: string | null;
   department: string | null;
   joiningDate: string | null;
+  exitDate?: string | null;
   permissions: string[];
   lastLoginAt: string | null;
   createdAt: string;

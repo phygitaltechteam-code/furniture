@@ -77,8 +77,12 @@ export const listMovements = catchAsync(async (req, res) => {
         ? (String(req.query.sourceType) as StockSourceType)
         : undefined;
     const sourceId = req.query.sourceId ? String(req.query.sourceId) : undefined;
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const to = req.query.to ? String(req.query.to) : undefined;
 
     const result = await inventoryService.movements(scopeOf(req), {
+        from,
+        to,
         page,
         limit,
         branchId,

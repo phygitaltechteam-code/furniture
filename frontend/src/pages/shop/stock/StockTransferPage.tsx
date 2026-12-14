@@ -87,9 +87,13 @@ function NewRequest({panel}: {panel: string}) {
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
-  const [search, setSearch] = useState('');
+  // "Transfer" on a product page opens this form already searching that product (?q=SKU)
+  // (the router JSON-quotes values that look like numbers, so drop the quotes)
+  const [search, setSearch] = useState(() =>
+    (new URLSearchParams(window.location.search).get('q') ?? '').replace(/^"|"$/g, ''),
+  );
   const [debounced, setDebounced] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(() => !!new URLSearchParams(window.location.search).get('q'));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
   const searchRef = useRef<HTMLDivElement>(null);

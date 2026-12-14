@@ -309,11 +309,31 @@ class CashBookService {
         });
     };
 
-    public getDay = async (scope: ShopScope, date?: string) => {
+    public getDay = async (scope: ShopScope, date?: string, sessionId?: string) => {
         const shop = await billService.shopContext(scope);
         const key = date ?? dayKey();
         const isToday = key === dayKey();
-        const session = await this.sessionOn(shop.id, key);
+        // Every shift of the day; the one asked for, else the latest
+        const {start: dayStart, end: dayEnd} = dayRange(key);
+        const daySessions = await prisma.counterSession.findMany({
+            where: {shopId: shop.id, openedAt: {gte: dayStart, lt: dayEnd}},
+            orderBy: {openedAt: 'asc'},
+        });
+        const session =
+            (sessionId ? daySessions.find((s) => s.id === sessionId) : undefined) ?? daySessions[daySessions.length - 1] ?? null;
+        const shiftNames = await this.names(daySessions.flatMap((s) => [s.openedById, s.closedById]));
+        const shifts = daySessions.map((s, i) => ({
+            id: s.id,
+            label: s.shiftName || `Shift ${i + 1}`,
+            status: s.closedAt ? ('CLOSED' as const) : ('OPEN' as const),
+            openedAt: s.openedAt,
+            closedAt: s.closedAt,
+            openedBy: s.openedByName || shiftNames.get(s.openedById) || null,
+            closedBy: s.closedByName || (s.closedById ? (shiftNames.get(s.closedById) ?? null) : null),
+            openingCash: s.openingCash,
+            closingCash: s.closingCash,
+            difference: s.difference,
+        }));
 
         // Float kept at the last close: the suggested opening cash
         const lastClosed = await prisma.counterSession.findFirst({
@@ -333,7 +353,7 @@ class CashBookService {
                 closedAt: until,
                 openingCash: 0,
             });
-            return {date: key, isToday, session: null, lastFloat, denominations: DENOMINATIONS, ...drawer};
+            return {date: key, isToday, session: null, shifts, lastFloat, denominations: DENOMINATIONS, ...drawer};
         }
 
         const drawer = await this.drawer(session);
@@ -343,7 +363,9 @@ class CashBookService {
             time: session.openedAt,
             kind: 'OPENING',
             particulars: 'Opening balance',
-            sub: names.get(session.openedById) ? `Counted by ${names.get(session.openedById)}` : null,
+            sub: session.openedByName || names.get(session.openedById)
+                ? `Counted by ${session.openedByName || names.get(session.openedById)}`
+                : null,
             ref: null,
             cashIn: session.openingCash,
             cashOut: 0,
@@ -354,13 +376,15 @@ class CashBookService {
             isToday,
             lastFloat,
             denominations: DENOMINATIONS,
+            shifts,
             session: {
                 id: session.id,
                 status: session.closedAt ? ('CLOSED' as const) : ('OPEN' as const),
+                shiftName: shifts.find((s) => s.id === session.id)?.label ?? null,
                 openedAt: session.openedAt,
-                openedBy: names.get(session.openedById) ?? null,
+                openedBy: session.openedByName || (names.get(session.openedById) ?? null),
                 closedAt: session.closedAt,
-                closedBy: session.closedById ? (names.get(session.closedById) ?? null) : null,
+                closedBy: session.closedByName || (session.closedById ? (names.get(session.closedById) ?? null) : null),
                 openingCash: session.openingCash,
                 closingCash: session.closingCash,
                 denominations: session.denominations as Record<string, number> | null,
@@ -474,6 +498,7 @@ class CashBookService {
                 data: {
                     closedAt,
                     closedById: actorId,
+                    closedByName: data.closedByName,
                     closingCash: counted,
                     expectedCash: expected,
                     difference,

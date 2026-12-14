@@ -41,6 +41,10 @@ const router = Router();
 router.get('/home', catchAsync(async (_req, res) => ok(res, await catalogService.home())));
 router.get('/products', catchAsync(async (req, res) => ok(res, await catalogService.listProducts(productQuerySchema.parse(req.query)))));
 router.get('/products/:idOrSlug', catchAsync(async (req, res) => ok(res, await catalogService.getProduct(String(req.params.idOrSlug)))));
+// Recently viewed + picked for you, from product ids the browser remembers (Phase 5)
+router.get('/recommendations', catchAsync(async (req, res) =>
+    ok(res, await catalogService.recommendations(String(req.query.ids ?? '').split(',').filter(Boolean))),
+));
 router.get('/search/suggest', catchAsync(async (req, res) => ok(res, await catalogService.suggest(String(req.query.q ?? '')))));
 router.get('/coupons', catchAsync(async (_req, res) => ok(res, await customerService.publicCoupons())));
 router.get('/delivery/:pincode', catchAsync(async (req, res) => ok(res, await catalogService.deliveryEstimate(String(req.params.pincode)))));

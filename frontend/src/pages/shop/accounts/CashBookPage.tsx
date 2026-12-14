@@ -1,4 +1,6 @@
 import {OpenCounterModal} from '@/components/Bills/CounterModals';
+import AccountSelect from '@/components/Accounts/AccountSelect';
+import type {HrPanel} from '@/lib/api/hr';
 import {ReviewPanel} from '@/components/DayClose/ReviewPanel';
 import {Field, PageHeader} from '@/components/ui';
 import FormDialog from '@/components/ui/FormDialog';
@@ -200,7 +202,7 @@ function BankDepositDialog({
         <input id="bd-amount" type="number" min={0} step="0.01" className="field-input" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!fieldErrors.amount} />
       </Field>
       <Field label="Bank" htmlFor="bd-bank" required error={fieldErrors.bankName}>
-        <input id="bd-bank" className="field-input" maxLength={80} value={bankName} onChange={(e) => setBankName(e.target.value)} aria-invalid={!!fieldErrors.bankName} />
+        <AccountSelect id="bd-bank" panel={panel as HrPanel} types={['BANK', 'UPI', 'WALLET', 'OTHER']} value={bankName} onChange={setBankName} placeholder="Select bank account" />
       </Field>
       <Field label="Deposit slip / UTR" htmlFor="bd-ref">
         <input id="bd-ref" className="field-input" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
@@ -220,6 +222,7 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
   const [deposit, setDeposit] = useState('');
   const [float, setFloat] = useState('');
   const [reason, setReason] = useState('');
+  const [closedBy, setClosedBy] = useState(() => localStorage.getItem('furnipro.counterPerson') ?? '');
   const [error, setError] = useState('');
 
   // A closed day shows what was counted
@@ -266,12 +269,15 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
       return setError(`Deposit and float must add up to ${inr(counted)}.`);
     if (difference !== 0 && reason.trim().length < 3)
       return setError('Explain the difference before closing.');
+    if (!closedBy.trim()) return setError('Enter who is closing this shift.');
+    localStorage.setItem('furnipro.counterPerson', closedBy.trim());
     close.mutate(
       {
         denominations: Object.fromEntries(notes.map((n) => [String(n), Number(counts[String(n)]) || 0])),
         depositAmount: Number(deposit) || 0,
         keptFloat: Number(float) || 0,
         differenceReason: difference !== 0 ? reason.trim() : undefined,
+        closedByName: closedBy.trim(),
       },
       {onError: (err) => setError(getErrorMessage(err, 'Could not close the day'))},
     );
@@ -284,7 +290,7 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
     <section className="panel" aria-labelledby="day-close-title">
       <div className="flex items-center justify-between border-b border-ivory-300 px-4 py-3">
         <h2 id="day-close-title" className="font-serif text-headline-sm text-burgundy">
-          Day close
+          {session.shiftName ? `Shift close · ${session.shiftName}` : 'Shift close'}
         </h2>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
@@ -381,6 +387,18 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
               />
             </Field>
           ) : null}
+          {!closed && day.isToday && (
+            <Field label="Closed by" htmlFor="dc-closed-by" required>
+              <input
+                id="dc-closed-by"
+                maxLength={60}
+                className="field-input"
+                value={closedBy}
+                placeholder="Name of the person counting"
+                onChange={(e) => setClosedBy(e.target.value)}
+              />
+            </Field>
+          )}
         </div>
 
         {error && (
@@ -392,7 +410,7 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
         {closed ? (
           <p className="mt-4 text-body-sm text-on-surface-variant">
             Closed {session.closedAt ? timeOf(session.closedAt) : ''}
-            {session.closedBy ? ` by ${session.closedBy}` : ''}. Bills for the day are locked.
+            {session.closedBy ? ` by ${session.closedBy}` : ''}. Bills of this shift are locked.
             {session.reviewStatus === 'ACCEPTED' || !session.difference
               ? ''
               : owner
@@ -406,7 +424,7 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
             disabled={close.isPending}
             onClick={submit}
           >
-            {close.isPending ? 'Closing…' : 'Close day & lock bills'}
+            {close.isPending ? 'Closing…' : 'Close shift & lock bills'}
           </button>
         ) : null}
       </div>
@@ -419,7 +437,12 @@ function DayClosePanel({panel, day, owner}: {panel: string; day: CashBookDay; ow
 export default function CashBookPage({panel = 'shop-admin'}: Props) {
   const [date, setDate] = useState(todayKey());
   const isTodaySelected = date === todayKey();
-  const {data: day, isLoading, isError, error, refetch} = useCashBook(panel, isTodaySelected ? undefined : date);
+  const [sessionId, setSessionId] = useState<string | undefined>();
+  const {data: day, isLoading, isError, error, refetch} = useCashBook(
+    panel,
+    isTodaySelected ? undefined : date,
+    sessionId,
+  );
   const [dialog, setDialog] = useState<null | 'cash' | 'bank' | 'open'>(null);
 
   const session = day?.session ?? null;
@@ -507,10 +530,38 @@ export default function CashBookPage({panel = 'shop-admin'}: Props) {
               type="date"
               max={todayKey()}
               value={date}
-              onChange={(e) => e.target.value && setDate(e.target.value)}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                setDate(e.target.value);
+                setSessionId(undefined);
+              }}
               className="field-input w-auto py-1.5"
             />
           </div>
+          {day && day.shifts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-ivory-300 px-4 py-2" role="group" aria-label="Shift">
+              {day.shifts.map((s) => {
+                const active = s.id === session?.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSessionId(s.id)}
+                    className={`rounded-full border px-3 py-1 text-[12px] ${
+                      active ? 'border-burgundy bg-burgundy text-white' : 'border-ivory-300 text-on-surface-variant hover:bg-ivory-50'
+                    }`}
+                    title={`Opened ${timeOf(s.openedAt)}${s.openedBy ? ` by ${s.openedBy}` : ''}${
+                      s.closedAt ? ` · closed ${timeOf(s.closedAt)}${s.closedBy ? ` by ${s.closedBy}` : ''}` : ' · open'
+                    }`}
+                  >
+                    {s.label} · {timeOf(s.openedAt)}–{s.closedAt ? timeOf(s.closedAt) : 'now'}
+                    {s.openedBy ? ` · ${s.openedBy}` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse text-left">
               <thead>
@@ -602,7 +653,7 @@ export default function CashBookPage({panel = 'shop-admin'}: Props) {
               )}
               {day.isToday && session.status === 'CLOSED' && (
                 <button type="button" className="btn-ghost w-full" onClick={() => setDialog('open')}>
-                  Open counter again
+                  Open next shift
                 </button>
               )}
             </>
@@ -637,6 +688,7 @@ export default function CashBookPage({panel = 'shop-admin'}: Props) {
           defaultCash={day?.lastFloat}
           onClose={() => {
             setDialog(null);
+            setSessionId(undefined);
             refetch();
           }}
         />

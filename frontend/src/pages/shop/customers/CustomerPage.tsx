@@ -19,7 +19,6 @@ import {
   FileSpreadsheet,
   IndianRupee,
   MoreVertical,
-  Pencil,
   Phone,
   Plus,
   Search,
@@ -94,6 +93,8 @@ export default function CustomerPage() {
   const [formCreditLimit, setFormCreditLimit] = useState<number | string>('');
   const [formOpeningDue, setFormOpeningDue] = useState<number | string>('');
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
+  /** Add / edit customer popup */
+  const [showForm, setShowForm] = useState(false);
 
   // Excel Import Modal State
   const [showImportModal, setShowImportModal] = useState(false);
@@ -162,6 +163,7 @@ export default function CustomerPage() {
     setFormCreditLimit('');
     setFormOpeningDue('');
     setEditingCustomerId(null);
+    setShowForm(false);
   };
 
   const handleEditClick = (c: ShopCustomer) => {
@@ -174,6 +176,7 @@ export default function CustomerPage() {
     setFormAddress(c.address || '');
     setFormCreditLimit(c.creditLimit || '');
     setFormOpeningDue('');
+    setShowForm(true);
   };
 
   // CSV Import Parser
@@ -281,8 +284,7 @@ export default function CustomerPage() {
               type="button"
               onClick={() => {
                 resetForm();
-                const inputEl = document.getElementById('customer-name-input');
-                inputEl?.focus();
+                setShowForm(true);
               }}
               className="px-6 py-2.5 bg-burgundy hover:bg-burgundy-deep text-white font-bold text-xs uppercase tracking-wider rounded transition-colors shadow-2xs cursor-pointer flex items-center gap-2"
             >
@@ -338,7 +340,7 @@ export default function CustomerPage() {
       </div>
 
       {/* 3. MAIN WORKSPACE (TABLE + ADD FORM) */}
-      <div className="flex flex-col lg:flex-row flex-1 p-4 md:px-8 md:py-6 gap-6">
+      <div className="flex flex-col flex-1 py-6 gap-6">
         {/* LEFT COLUMN: FILTER TABS & CUSTOMER TABLE */}
         <div className="flex-1 flex flex-col gap-4">
           {/* TABS & SEARCH BAR */}
@@ -443,7 +445,9 @@ export default function CustomerPage() {
                       return (
                         <tr
                           key={customer.id}
-                          className="hover:bg-ivory-50/50 transition-colors"
+                          onClick={() => handleEditClick(customer)}
+                          title="Open customer"
+                          className="hover:bg-ivory-50 transition-colors cursor-pointer"
                         >
                           {/* Avatar & Customer Name */}
                           <td className="py-3.5 px-4">
@@ -515,16 +519,8 @@ export default function CustomerPage() {
                           </td>
 
                           {/* Actions */}
-                          <td className="py-3.5 px-3 text-center">
+                          <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-center gap-1">
-                              <button
-                                type="button"
-                                title="Edit Customer"
-                                onClick={() => handleEditClick(customer)}
-                                className="p-1 text-outline hover:text-burgundy transition-colors cursor-pointer"
-                              >
-                                <Pencil size={13} />
-                              </button>
                               <button
                                 type="button"
                                 title="Bill Customer (POS)"
@@ -557,7 +553,7 @@ export default function CustomerPage() {
                         <p className="text-xs text-outline mt-0.5">
                           {searchQuery
                             ? `No customers match "${searchQuery}"`
-                            : 'No customer records yet. Add a customer using the form on the right.'}
+                            : 'No customer records yet. Click Add Customer to add one.'}
                         </p>
                       </td>
                     </tr>
@@ -568,22 +564,28 @@ export default function CustomerPage() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: "Add customer" PANEL */}
-        <div className="w-full lg:w-[350px] shrink-0">
-          <div className="bg-white border border-ivory-300 rounded-lg p-5 shadow-2xs sticky top-4">
+      </div>
+
+      {/* ADD / EDIT CUSTOMER POPUP */}
+      {showForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/60 backdrop-blur-xs p-4"
+          onMouseDown={(e) => e.target === e.currentTarget && resetForm()}
+          onKeyDown={(e) => e.key === 'Escape' && resetForm()}
+        >
+          <div className="bg-white border border-ivory-300 rounded-xl p-5 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-serif text-lg font-bold text-espresso">
                 {editingCustomerId ? 'Edit customer' : 'Add customer'}
               </h2>
-              {editingCustomerId && (
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  className="text-xs text-outline hover:text-espresso cursor-pointer"
-                >
-                  Cancel
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={resetForm}
+                aria-label="Close"
+                className="p-1 text-outline hover:text-espresso cursor-pointer"
+              >
+                <X size={18} />
+              </button>
             </div>
 
             <form onSubmit={handleSaveCustomer} className="space-y-4 text-xs">
@@ -595,6 +597,7 @@ export default function CustomerPage() {
                 <input
                   id="customer-name-input"
                   type="text"
+                  autoFocus
                   required
                   value={formName}
                   maxLength={120}
@@ -680,7 +683,7 @@ export default function CustomerPage() {
               {/* ADDRESS */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-outline mb-1.5">
-                  ADDRESS
+                  ADDRESS <span className="normal-case font-normal">(optional)</span>
                 </label>
                 <textarea
                   rows={2}
@@ -726,14 +729,21 @@ export default function CustomerPage() {
               )}
 
               {/* SUBMIT BUTTON */}
-              <div className="pt-2">
+              <div className="pt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="px-5 py-3 border border-ivory-300 rounded text-xs font-bold uppercase tracking-wider text-espresso hover:bg-ivory-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
                   disabled={
                     createCustomerMutation.isPending ||
                     updateCustomerMutation.isPending
                   }
-                  className="w-full py-3 bg-burgundy hover:bg-burgundy-deep text-white font-bold text-xs uppercase tracking-wider rounded transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
+                  className="flex-1 py-3 bg-burgundy hover:bg-burgundy-deep text-white font-bold text-xs uppercase tracking-wider rounded transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
                 >
                   {createCustomerMutation.isPending ||
                   updateCustomerMutation.isPending
@@ -746,13 +756,15 @@ export default function CustomerPage() {
             </form>
           </div>
         </div>
-      </div>
+      )}
 
       {/* 4. EXCEL / CSV IMPORT MODAL */}
-      {/* Website shoppers of this shop (not on credit, so listed apart) */}
-      <div className="px-4 pb-8 md:px-8">
-        <OnlineBuyers />
-      </div>
+      {/* Website shoppers of this shop: hidden while the online store is switched off */}
+      {false && (
+        <div className="px-4 pb-8 md:px-8">
+          <OnlineBuyers />
+        </div>
+      )}
 
       {showImportModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/60 backdrop-blur-xs p-4">

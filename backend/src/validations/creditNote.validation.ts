@@ -92,7 +92,7 @@ const creditNoteListSchema = listQuerySchema(
 ).extend({
     tab: z.preprocess(
         emptyToUndefined,
-        z.enum(['NEEDS_APPROVAL', 'EXCHANGE', 'STORE_CREDIT', 'REFUNDED', 'REJECTED']).optional(),
+        z.enum(['NEEDS_APPROVAL', 'DONE', 'EXCHANGE', 'STORE_CREDIT', 'REFUNDED', 'REJECTED']).optional(),
     ),
     shopId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid shop').optional()),
     from: z.preprocess(emptyToUndefined, z.coerce.date().optional()),

@@ -3,6 +3,7 @@ import {BusinessLine, ProductKind, ProductStatus, Sourcing} from '@prisma/client
 import {field, hsnCode} from './custom.validation';
 import {listQuerySchema} from '../utils/list';
 import {productGstRate} from './shopGst.validation';
+import {BARCODE_PARTS} from '../services/barcodeScheme.service';
 
 // Branch products (furniture, electrical, kitchenware, raw materials).
 // Price = mrp, selling price = sellingPrice, dealer price = wholesalePrice.
@@ -42,6 +43,19 @@ const cm = (label: string) =>
             .optional(),
     );
 
+/** Weight of one piece in kg (up to 3 decimals) */
+const kg = (label: string) =>
+    z.preprocess(
+        (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v === '' ? null : v),
+        z
+            .number({invalid_type_error: `Enter a valid ${label}`})
+            .positive(`${label} must be more than 0`)
+            .max(5000, `${label} can be at most 5000 kg`)
+            .transform((n) => Math.round(n * 1000) / 1000)
+            .nullable()
+            .optional(),
+    );
+
 /** Statuses the branch can set directly */
 const SHOP_STATUSES = [ProductStatus.DRAFT, ProductStatus.PUBLISHED, ProductStatus.UNPUBLISHED] as const;
 
@@ -69,7 +83,22 @@ const variant = z.object({
     mrp: money('Variant Price'),
     sellingPrice: money('Variant Selling Price'),
     wholesalePrice: money('Variant Wholesale Price'),
-    /** New variants only: pieces on hand */
+    franchisePrice: money('Variant Franchise Price'),
+    /** Weight of one piece of this size; blank = the product's weight */
+    weightKg: kg('Variant Weight'),
+    /** The shop's own barcode; blank = built from barcodeParts */
+    barcode: z.preprocess(
+        emptyToUndefined,
+        z
+            .string()
+            .trim()
+            .toUpperCase()
+            .regex(/^[A-Z0-9-]{4,40}$/, 'Barcode must be 4-40 letters, numbers or dashes')
+            .optional(),
+    ),
+    /** Where this size sits in the branch, e.g. "R-03 / Shelf B"; blank = the product's rack */
+    rackNo: text('Rack No', 40),
+    /** New variants (also rows added on edit): pieces on hand */
     openingStock: z.coerce
         .number({invalid_type_error: 'Enter a valid Opening Stock'})
         .int('Opening Stock must be a whole number')
@@ -94,6 +123,9 @@ const variants = z
                 });
             }
             seen.add(key);
+            if (v.barcode && list.some((o, j) => j < i && o.barcode === v.barcode)) {
+                ctx.addIssue({code: 'custom', path: [i, 'barcode'], message: 'This barcode is used twice'});
+            }
         });
     });
 
@@ -144,11 +176,21 @@ const productFields = {
     warrantyTerms: text('Warranty Terms', 500),
     isCustomizable: z.boolean().default(false),
     unit: z.enum(UNITS).default('PCS'),
+    /** Bought by kg from the supplier, sold by the piece */
+    buyByWeight: z.boolean().default(false),
+    /** Weight of one piece in kg */
+    weightKg: kg('Weight per piece'),
     mrp: money('Price (MRP)', true),
     sellingPrice: money('Selling Price'),
     wholesalePrice: money('Wholesale Price'),
-    purchasePrice: money('Purchase Cost'),
-    status: z.enum(SHOP_STATUSES).default(ProductStatus.DRAFT),
+    purchasePrice: money('Purchase Price'),
+    franchisePrice: money('Franchise Price'),
+    // Products go live straight away; the status can still be changed later
+    status: z.enum(SHOP_STATUSES).default(ProductStatus.PUBLISHED),
+    /** Default rack for every size that has no rack of its own */
+    rackNo: text('Rack No', 40),
+    /** Parts of the barcode built for sizes left blank */
+    barcodeParts: z.array(z.enum(BARCODE_PARTS)).max(5).optional(),
     tags: z.array(z.string().trim().min(1).max(30)).max(15, 'At most 15 tags').default([]),
     careInstructions: text('Care Instructions', 300),
     hsnCode,
@@ -192,6 +234,7 @@ const updateShopProductSchema = z
         isCustomizable: z.boolean(),
         warrantyMonths: productFields.warrantyMonths.removeDefault(),
         unit: z.enum(UNITS),
+        buyByWeight: z.boolean(),
         taxRate: productGstRate,
         variants,
     })
@@ -213,6 +256,23 @@ const shopProductListSchema = listQuerySchema(
     stock: z.preprocess(emptyToUndefined, z.enum(['in', 'low', 'out']).optional()),
 });
 
+const barcodePreviewSchema = z.object({
+    categoryId: id('Category'),
+    subcategoryId: z.preprocess((v) => (v === '' ? null : v), z.string().uuid().nullable().optional()),
+    parts: z.array(z.enum(BARCODE_PARTS)).min(1, 'Pick at least one barcode part').max(5),
+    /** Codes already typed in other rows, so the new ones differ */
+    taken: z.array(z.string().max(40)).max(50).default([]),
+    rows: z
+        .array(
+            z.object({
+                variantName: z.string().trim().max(60).default(''),
+                price: z.coerce.number().min(0).optional(),
+            }),
+        )
+        .min(1)
+        .max(50),
+});
+
 const idSchema = z.object({id: z.string().uuid('Invalid ID parameter')});
 const imageIdSchema = idSchema.extend({imageId: z.string().uuid('Invalid image ID')});
 const imageUpdateSchema = z.object({
@@ -224,6 +284,7 @@ export default {
     createShopProductSchema,
     updateShopProductSchema,
     shopProductListSchema,
+    barcodePreviewSchema,
     idSchema,
     imageIdSchema,
     imageUpdateSchema,

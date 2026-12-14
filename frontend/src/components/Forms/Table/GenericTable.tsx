@@ -36,7 +36,7 @@ export type Column<T> = {
   key?: keyof T & string;
   render?: (row: T) => ReactNode;
   sortable?: boolean;
-  /** Hide this column below the given breakpoint */
+  /** @deprecated ignored: every column shows, the table scrolls sideways */
   hideBelow?: 'md' | 'lg' | 'xl';
   align?: 'left' | 'right' | 'center';
   className?: string;
@@ -64,6 +64,8 @@ type GenericTableProps<T> = {
   emptyAction?: ReactNode;
   emptyIcon?: ReactNode;
   onRowClick?: (row: T) => void;
+  /** The row click opens the edit form: the Edit button is then left out */
+  rowClickEdits?: boolean;
   rowActions?: (row: T) => RowAction<T>[];
   /** Server mode: the parent passes page / total from the API */
   pagination?: Pagination;
@@ -75,7 +77,7 @@ type GenericTableProps<T> = {
   onSortChange?: (sort: SortState) => void;
   /** Search box, filter tabs, "Clear filters"… */
   toolbar?: ReactNode;
-  /** Phone layout for one row; defaults to a label / value list */
+  /** @deprecated every screen shows the full table now (scrolls sideways) */
   mobileCard?: (row: T) => ReactNode;
   /** Accessible table name */
   caption?: string;
@@ -96,11 +98,6 @@ type GenericTableProps<T> = {
   paginationOff?: boolean;
 };
 
-const HIDE_BELOW = {
-  md: 'hidden md:table-cell',
-  lg: 'hidden lg:table-cell',
-  xl: 'hidden xl:table-cell',
-};
 const ALIGN = {left: 'text-left', right: 'text-right', center: 'text-center'};
 
 const cellValue = <T,>(row: T, column: Column<T>): ReactNode => {
@@ -133,6 +130,7 @@ const GenericTable = <T,>({
   emptyAction,
   emptyIcon,
   onRowClick,
+  rowClickEdits,
   rowActions,
   pagination,
   onPageChange,
@@ -141,7 +139,6 @@ const GenericTable = <T,>({
   sort,
   onSortChange,
   toolbar,
-  mobileCard,
   caption,
   itemsPerPage,
   searchAble,
@@ -232,6 +229,33 @@ const GenericTable = <T,>({
   };
   const hasActions = !!(rowActions || onEdit || onDelete);
 
+  /** Clicking a row opens it: onRowClick, else its Open / View / Edit action */
+  const openAction = (row: T): RowAction<T> | undefined =>
+    onRowClick || !hasActions
+      ? undefined
+      : actionsFor(row).find((a) =>
+          /^(open|view|edit|details?)( bill| \/ print)?$/i.test(a.label),
+        );
+  const openRow = (row: T): (() => void) | undefined => {
+    if (onRowClick) return () => onRowClick(row);
+    const open = openAction(row);
+    return open ? () => open.onClick(row) : undefined;
+  };
+  /** Buttons left on a row: what the row click already does (open / view, or edit) is not repeated */
+  const buttonsFor = (row: T) => {
+    const open = openAction(row);
+    return actionsFor(row).filter((a) => {
+      if (open) return a.label !== open.label;
+      if (!onRowClick) return true;
+      if (a.onClick === onRowClick) return false;
+      // 'Open branch' and the like do something else and stay
+      if (/^(open|view|details?)( bill| \/ print)?$/i.test(a.label)) return false;
+      return !(rowClickEdits && /^edit\b/i.test(a.label));
+    });
+  };
+  const showActions = (rows: T[]) =>
+    hasActions && rows.some((r) => buttonsFor(r).length > 0);
+
   const keyOf = (row: T, index: number) =>
     typeof rowKey === 'function'
       ? rowKey(row)
@@ -244,7 +268,7 @@ const GenericTable = <T,>({
       className="flex justify-end gap-1"
       onClick={(e) => e.stopPropagation()}
     >
-      {actionsFor(row).map((a) => (
+      {buttonsFor(row).map((a) => (
         <button
           key={a.label}
           type="button"
@@ -307,8 +331,8 @@ const GenericTable = <T,>({
     </div>
   ) : (
     <div className={fetching ? 'opacity-60 transition-opacity' : ''}>
-      {/* Table for tablet and up */}
-      <div className="hidden overflow-x-auto md:block">
+      {/* The full table on every screen: it scrolls sideways instead of hiding columns */}
+      <div className="overflow-x-auto">
         <table className="w-full text-left">
           {caption && <caption className="sr-only">{caption}</caption>}
           <thead className="bg-ivory-100">
@@ -327,9 +351,7 @@ const GenericTable = <T,>({
                           : 'descending'
                         : undefined
                     }
-                    className={`px-4 py-3 font-semibold ${
-                      column.hideBelow ? HIDE_BELOW[column.hideBelow] : ''
-                    } ${ALIGN[column.align ?? 'left']} ${column.className ?? ''}`}
+                    className={`whitespace-nowrap px-4 py-3 font-semibold ${ALIGN[column.align ?? 'left']} ${column.className ?? ''}`}
                   >
                     {column.sortable && k ? (
                       <button
@@ -354,99 +376,68 @@ const GenericTable = <T,>({
                   </th>
                 );
               })}
-              {hasActions && (
-                <th scope="col" className="px-4 py-3 text-right font-semibold">
+              {showActions(visible) && (
+                <th
+                  scope="col"
+                  className="sticky right-0 bg-ivory-100 px-4 py-3 text-right font-semibold"
+                >
                   <span className="sr-only">Actions</span>
                 </th>
               )}
             </tr>
           </thead>
           <tbody className="divide-y divide-ivory-200">
-            {visible.map((row, i) => (
-              <tr
-                key={keyOf(row, i)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={`transition-colors ${
-                  onRowClick ? 'cursor-pointer hover:bg-blush/15' : ''
-                } ${i % 2 ? 'bg-ivory-50' : 'bg-white'}`}
-              >
-                {columns.map((column) => (
-                  <td
-                    key={column.header}
-                    className={`px-4 py-3 text-body-sm ${
-                      column.hideBelow ? HIDE_BELOW[column.hideBelow] : ''
-                    } ${ALIGN[column.align ?? 'left']}`}
-                  >
-                    {cellValue(row, column)}
-                    {column.buttons && (
-                      <div
-                        className="mt-1.5 flex gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {column.buttons.map((b) => (
-                          <button
-                            key={b.label}
-                            type="button"
-                            onClick={() => b.onClick(row)}
-                            className={`btn-text ${b.className ?? ''}`}
-                          >
-                            {b.icon ?? b.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </td>
-                ))}
-                {hasActions && (
-                  <td className="px-4 py-3">{renderActions(row)}</td>
-                )}
-              </tr>
-            ))}
+            {visible.map((row, i) => {
+              const open = openRow(row);
+              return (
+                <tr
+                  key={keyOf(row, i)}
+                  onClick={open}
+                  className={`transition-colors ${
+                    open ? 'cursor-pointer hover:bg-blush/15' : ''
+                  } ${i % 2 ? 'bg-ivory-50' : 'bg-white'}`}
+                >
+                  {columns.map((column) => (
+                    <td
+                      key={column.header}
+                      className={`px-4 py-3 text-body-sm ${ALIGN[column.align ?? 'left']}`}
+                    >
+                      {cellValue(row, column)}
+                      {column.buttons && (
+                        <div
+                          className="mt-1.5 flex gap-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {column.buttons.map((b) => (
+                            <button
+                              key={b.label}
+                              type="button"
+                              onClick={() => b.onClick(row)}
+                              className={`btn-text ${b.className ?? ''}`}
+                            >
+                              {b.icon ?? b.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  ))}
+                  {showActions(visible) && (
+                    // Pinned to the right so the buttons stay in reach while the table scrolls
+                    <td
+                      className={`sticky right-0 px-2 py-3 shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.12)] ${
+                        i % 2 ? 'bg-ivory-50' : 'bg-white'
+                      }`}
+                    >
+                      {renderActions(row)}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
-
-      {/* Cards for phones */}
-      <ul className="divide-y divide-ivory-200 md:hidden">
-        {visible.map((row, i) => (
-          <li key={keyOf(row, i)} className="flex items-start gap-2 p-4">
-            <div
-              role={onRowClick ? 'button' : undefined}
-              tabIndex={onRowClick ? 0 : undefined}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              onKeyDown={
-                onRowClick
-                  ? (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onRowClick(row);
-                      }
-                    }
-                  : undefined
-              }
-              className={`min-w-0 flex-1 ${onRowClick ? 'cursor-pointer active:bg-blush/15' : ''}`}
-            >
-              {mobileCard ? (
-                mobileCard(row)
-              ) : (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-body-sm">
-                  {columns.map((column) => (
-                    <React.Fragment key={column.header}>
-                      <dt className="text-label-caps uppercase text-outline">
-                        {column.header}
-                      </dt>
-                      <dd className="min-w-0 break-words text-espresso">
-                        {cellValue(row, column)}
-                      </dd>
-                    </React.Fragment>
-                  ))}
-                </dl>
-              )}
-            </div>
-            {hasActions && !mobileCard && renderActions(row)}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 

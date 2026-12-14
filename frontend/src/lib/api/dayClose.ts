@@ -6,6 +6,11 @@ export type DayCloseShop = {
   shopId: string;
   shopName: string;
   closedBy: string;
+  /** One row per counter session (shift) */
+  shiftName: string;
+  openedBy: string;
+  openedAt: string | null;
+  closedAt: string | null;
   opening: number;
   cashSales: number;
   duesCollected: number;
@@ -27,6 +32,8 @@ export type DayCloseData = {
     cashSales: number;
     countersCount: number;
     shopsCount: number;
+    shiftsCount: number;
+    openShifts: number;
     counted: number;
     openingFloats: number;
     difference: number;

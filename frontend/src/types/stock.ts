@@ -1,4 +1,7 @@
-export type StockTab = 'STOCK_SUMMARY' | 'LOW_OUT' | 'DAMAGED' | 'SLOW_MOVING';
+export type StockTab = 'STOCK_SUMMARY' | 'LOW_OUT' | 'DAMAGED' | 'SLOW_MOVING' | 'FAST_MOVING';
+
+/** FAST: sells quickly; SLOW: no sale in slowDays; DEAD: no sale in deadDays */
+export type MovementClass = 'FAST' | 'NORMAL' | 'SLOW' | 'DEAD';
 
 export type StockPeriod = 'today' | 'this-week' | 'this-month' | 'last-30-days' | 'all-time';
 
@@ -16,6 +19,12 @@ export interface StockMetrics {
   outCount: number;
   slowCount: number;
   slowDays: number;
+  fastCount: number;
+  deadCount: number;
+  deadDays: number;
+  /** Pieces on hand by days waited (first in, first out) */
+  aging: {d0_30: number; d31_90: number; d91_180: number; d180plus: number};
+  avgAgeDays: number | null;
 }
 
 export interface StockCounts {
@@ -23,6 +32,7 @@ export interface StockCounts {
   lowOut: number;
   damaged: number;
   slowMoving: number;
+  fastMoving: number;
 }
 
 export interface StockItemRow {
@@ -58,6 +68,53 @@ export interface StockItemRow {
   isLowStock: boolean;
   isSlowMoving: boolean;
   daysWithoutSale: number | null;
+  lastSaleAt: string | null;
+  /** Sold in the last 30 days */
+  sold30: number;
+  /** Days the oldest piece on hand has waited */
+  ageDays: number | null;
+  movement: MovementClass | null;
+}
+
+// ---- Physical stock count (draft -> finalise) ----
+
+export interface StockCountLine {
+  variantId: string;
+  productId: string;
+  productName: string;
+  variantName: string;
+  finish: string;
+  barcode: string;
+  rackNo: string | null;
+  /** Stock in the system when the size was first scanned */
+  systemQty: number;
+  countedQty: number;
+  scannedAt: string;
+  /** Live stock now (sales may have happened while counting) */
+  currentQty: number | null;
+  difference: number;
+}
+
+export interface StockCountSummary {
+  id: string;
+  auditNumber: string;
+  title: string | null;
+  status: 'DRAFT' | 'COMPLETED';
+  createdAt: string;
+  updatedAt: string;
+  finalizedAt: string | null;
+  conductedBy: string | null;
+  sizesCounted: number;
+  piecesCounted: number;
+  discrepanciesCount: number;
+}
+
+export interface StockCount extends StockCountSummary {
+  notes: string | null;
+  finalizedBy: string | null;
+  short: number;
+  excess: number;
+  lines: StockCountLine[];
 }
 
 export interface StockSummaryResponse {

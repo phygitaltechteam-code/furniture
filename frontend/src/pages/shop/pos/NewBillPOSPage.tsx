@@ -15,9 +15,15 @@ import {useQuotationBillDraft} from '@/lib/react-query/queriesAndMutations/quota
 import {BillPayload, PaymentMethod, SalesBillType} from '@/types/bill';
 import {inr} from '@/utils/money';
 import {printSalesBill} from '@/utils/salesBillInvoice';
+import ShortcutHelp from '@/components/Bills/ShortcutHelp';
+import BillingSwitches from '@/components/Settings/BillingSwitches';
+import useShortcuts, {isTyping, Shortcut} from '@/hooks/useShortcuts';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {
   AlertCircle,
+  ArrowLeft,
+  Keyboard,
+  Settings2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -73,6 +79,7 @@ interface HeldBill {
   billType: PosBillType;
   salesmanId: string;
   customerGstin?: string;
+  customerAddress?: string;
   previousDue?: number;
   creditLimit?: number;
   creditDays?: number;
@@ -81,12 +88,15 @@ interface HeldBill {
 /** ESTIMATE is never saved: it only prints the cart */
 type PosBillType = SalesBillType | 'ESTIMATE';
 
-const BILL_TYPES: {value: PosBillType; label: string}[] = [
-  {value: 'TAX_INVOICE_B2C', label: 'Tax invoice (B2C)'},
-  {value: 'TAX_INVOICE_B2B', label: 'Tax invoice (B2B)'},
+/** One Tax invoice: it is B2B when the customer's GSTIN is filled in, else B2C */
+type BillChoice = 'TAX_INVOICE' | 'RETAIL_INVOICE' | 'ESTIMATE';
+const BILL_TYPES: {value: BillChoice; label: string}[] = [
+  {value: 'TAX_INVOICE', label: 'Tax invoice'},
   {value: 'RETAIL_INVOICE', label: 'Retail Invoice'},
   {value: 'ESTIMATE', label: 'Estimate (print only)'},
 ];
+const choiceOf = (t: PosBillType): BillChoice =>
+  t === 'TAX_INVOICE_B2B' || t === 'TAX_INVOICE_B2C' ? 'TAX_INVOICE' : t;
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const HELD_KEY = 'furnipro_pos_held_bills';
@@ -111,12 +121,12 @@ export default function NewBillPOSPage() {
   const {data: employeeData} = useEmployees(PANEL, {page: 1, limit: 50});
 
   // State: Bill configuration
-  const [billType, setBillType] = useState<PosBillType>('TAX_INVOICE_B2C');
+  const [billChoice, setBillChoice] = useState<BillChoice>('TAX_INVOICE');
+  const setBillType = (t: PosBillType) => setBillChoice(choiceOf(t));
   // Retail uses the selling price, wholesale the dealer price
   const [saleType, setSaleType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
   const [quotationRef, setQuotationRef] = useState<{id: string; number: string} | null>(null);
-  const isEstimate = billType === 'ESTIMATE';
-  const isB2B = billType === 'TAX_INVOICE_B2B';
+  const isEstimate = billChoice === 'ESTIMATE';
   // '' = the signed-in user
   const [salesmanId, setSalesmanId] = useState<string>('');
   const activeSalesmanId = salesmanId || user?.id || '';
@@ -137,6 +147,14 @@ export default function NewBillPOSPage() {
     useState<string>(initialPhone);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerGSTIN, setCustomerGSTIN] = useState<string>('');
+  // A tax invoice with a valid GSTIN is B2B (the buyer claims the GST), else B2C
+  const hasGstin = GSTIN_RE.test(customerGSTIN.trim().toUpperCase());
+  const billType: PosBillType =
+    billChoice === 'TAX_INVOICE' ? (hasGstin ? 'TAX_INVOICE_B2B' : 'TAX_INVOICE_B2C') : billChoice;
+  const isB2B = billType === 'TAX_INVOICE_B2B';
+  // Optional; printed on the bill (Phase 4)
+  const [customerAddress, setCustomerAddress] = useState<string>('');
+  const [showMoreCustomer, setShowMoreCustomer] = useState<boolean>(false);
   const [customerPreviousDue, setCustomerPreviousDue] = useState<number>(0);
   // 0 = no limit
   const [customerCreditLimit, setCustomerCreditLimit] = useState<number>(0);
@@ -148,6 +166,7 @@ export default function NewBillPOSPage() {
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustLimit, setNewCustLimit] = useState(0);
+  const [newCustAddress, setNewCustAddress] = useState('');
 
   // Search customer hook
   const {data: customerSuggestions} = useCustomerSearch(
@@ -186,7 +205,14 @@ export default function NewBillPOSPage() {
   const [upiRef, setUpiRef] = useState<string>('');
   const [cardLast4, setCardLast4] = useState<string>('');
   // The company's default credit days (P4-08) until a customer's own are picked
-  const defaultCreditDays = useCompanyRules('shop-admin').data?.defaultCreditDays ?? 15;
+  const rules = useCompanyRules('shop-admin').data;
+  const defaultCreditDays = rules?.defaultCreditDays ?? 15;
+  // The owner's billing switches (Company Profile → Settings → Billing)
+  const discountOn = rules?.allowBillDiscount ?? true;
+  const creditOn = rules?.allowCreditSales ?? false;
+  const isOwner = user?.role === 'ADMIN';
+  const [showSettings, setShowSettings] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [creditDays, setCreditDays] = useState<number>(15);
   useEffect(() => setCreditDays(defaultCreditDays), [defaultCreditDays]);
 
@@ -206,7 +232,8 @@ export default function NewBillPOSPage() {
   // References for keyboard navigation
   const searchInputRef = useRef<HTMLInputElement>(null);
   const discountInputRef = useRef<HTMLInputElement>(null);
-  const firstQtyInputRef = useRef<HTMLInputElement>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+  const cashInputRef = useRef<HTMLInputElement>(null);
 
   // Inventory data for search & quick pick
   const {data: inventoryData, isFetching: isInventoryLoading} = useInventory(
@@ -227,42 +254,20 @@ export default function NewBillPOSPage() {
     }
   }, [heldBills]);
 
-  // Keyboard shortcut listener
+  // Switched off by the owner: no discount, no credit on this bill
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // F1: Focus Search
-      if (e.key === 'F1') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-      // F4: Focus Quantity
-      if (e.key === 'F4') {
-        e.preventDefault();
-        firstQtyInputRef.current?.focus();
-      }
-      // F6: Focus Discount
-      if (e.key === 'F6') {
-        e.preventDefault();
-        discountInputRef.current?.focus();
-      }
-      // F8: Hold Bill
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleHoldBill();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    lines,
-    customerName,
-    customerPhone,
-    billDiscount,
-    billDiscountType,
-    billType,
-    salesmanId,
-  ]);
+    if (!discountOn) {
+      setBillDiscount(0);
+      setLines((prev) =>
+        prev.some((l) => l.discount)
+          ? prev.map((l) => ({...l, discount: 0}))
+          : prev,
+      );
+    }
+  }, [discountOn]);
+  useEffect(() => {
+    if (!creditOn) setCreditAmount(0);
+  }, [creditOn]);
 
   // Filtered inventory suggestions
   const inventorySuggestions = useMemo(() => {
@@ -340,7 +345,6 @@ export default function NewBillPOSPage() {
         return r !== undefined ? {...l, rate: r} : l;
       }),
     );
-    if (next === 'WHOLESALE' && billType === 'TAX_INVOICE_B2C') setBillType('TAX_INVOICE_B2B');
   };
 
   // Billing a quotation: its items, prices and customer, once
@@ -525,6 +529,7 @@ export default function NewBillPOSPage() {
     setCustomerCreditLimit(c.creditLimit || 0);
     if (c.creditDays > 0) setCreditDays(c.creditDays);
     setCustomerGSTIN(c.gstin ?? '');
+    setCustomerAddress(c.address ?? '');
     setIsWalkIn(false);
     setShowCustomerDropdown(false);
     setCustomerSearchQuery('');
@@ -534,15 +539,17 @@ export default function NewBillPOSPage() {
     setCustomerName('');
     setCustomerPhone('');
     setCustomerGSTIN('');
+    setCustomerAddress('');
+    setShowMoreCustomer(false);
     setCustomerPreviousDue(0);
     setCustomerCreditLimit(0);
     setCreditDays(defaultCreditDays);
     setIsWalkIn(true);
   };
 
+  // Walk-in: no name, phone or address needed (the bill says "Walk-in customer")
   const handleWalkIn = () => {
     resetCustomer();
-    setCustomerName('Walk-in Customer');
     setCreditAmount(0);
   };
 
@@ -567,6 +574,7 @@ export default function NewBillPOSPage() {
       billType,
       salesmanId: activeSalesmanId,
       customerGstin: customerGSTIN,
+      customerAddress,
       previousDue: customerPreviousDue,
       creditLimit: customerCreditLimit,
       creditDays,
@@ -590,10 +598,11 @@ export default function NewBillPOSPage() {
     setCustomerName(bill.customerName);
     setCustomerPhone(bill.customerPhone);
     setCustomerGSTIN(bill.customerGstin ?? '');
+    setCustomerAddress(bill.customerAddress ?? '');
     setCustomerPreviousDue(bill.previousDue ?? 0);
     setCustomerCreditLimit(bill.creditLimit ?? 0);
     setCreditDays(bill.creditDays ?? defaultCreditDays);
-    setIsWalkIn(!bill.customerPhone);
+    setIsWalkIn(!bill.customerPhone && !bill.customerName);
 
     setHeldBills((prev) => prev.filter((b) => b.id !== bill.id));
     setShowHeldModal(false);
@@ -616,17 +625,20 @@ export default function NewBillPOSPage() {
         mobile,
         customerType: 'Retail',
         creditLimit: newCustLimit || 0,
+        address: newCustAddress.trim() || undefined,
       });
       setCustomerName(c.name);
       setCustomerPhone(c.mobile);
       setCustomerCreditLimit(c.creditLimit || 0);
       setCustomerPreviousDue(c.balanceDue || 0);
       setCustomerGSTIN(c.gstin ?? '');
+      setCustomerAddress(c.address ?? '');
       setIsWalkIn(false);
       setIsNewCustomerModalOpen(false);
       setNewCustName('');
       setNewCustPhone('');
       setNewCustLimit(0);
+      setNewCustAddress('');
     } catch {
       // The hook shows the server error; nothing is attached
     }
@@ -649,6 +661,7 @@ export default function NewBillPOSPage() {
         customerName: customerName.trim() || null,
         customerPhone: customerPhone.trim() || null,
         customerGstin: customerGSTIN.trim() || null,
+        customerAddress: customerAddress.trim() || null,
         shop: dashboard?.shop
           ? {name: dashboard.shop.name, gstin: dashboard.shop.gstin}
           : null,
@@ -696,7 +709,11 @@ export default function NewBillPOSPage() {
     );
 
     if (status === 'CONFIRMED' && totalTendered < totals.net) {
-      toast.error(`Short by ${inr(totals.net - totalTendered)}. Enter payments or mark credit.`);
+      toast.error(
+        creditOn
+          ? `Short by ${inr(totals.net - totalTendered)}. Enter payments or mark credit.`
+          : `Short by ${inr(totals.net - totalTendered)}. Take the full amount by cash, UPI or card.`,
+      );
       return;
     }
 
@@ -718,10 +735,6 @@ export default function NewBillPOSPage() {
     }
 
     const gstin = customerGSTIN.trim();
-    if (isB2B && !gstin) {
-      toast.error('Customer GSTIN is required for a B2B tax invoice');
-      return;
-    }
     if (gstin && !GSTIN_RE.test(gstin)) {
       toast.error('Enter a valid 15-character GSTIN (e.g. 27ABCDE1234F1Z5)');
       return;
@@ -771,6 +784,7 @@ export default function NewBillPOSPage() {
       discount: totals.billDiscountAmount,
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
+      customerAddress: customerAddress.trim() || undefined,
       // Fully on credit: nothing received, so the server records the whole total as due
       paymentMethod: payments.length === 0 && creditAmount > 0 ? 'CREDIT' : primaryMethod,
       payments:
@@ -825,6 +839,152 @@ export default function NewBillPOSPage() {
     round2(cashAmount + upiAmount + cardAmount + creditAmount - totals.net),
   );
 
+  // ---- Keyboard (Phase 4): the whole bill can be made without the mouse ----
+  const clearBill = (ask = true) => {
+    if (ask && lines.length > 0 && !confirm('Clear all items on this bill?')) return;
+    setLines([]);
+    setCashAmount(0);
+    setUpiAmount(0);
+    setCardAmount(0);
+    setCreditAmount(0);
+    setBillDiscount(0);
+    setQuotationRef(null);
+    resetCustomer();
+    searchInputRef.current?.focus();
+  };
+  const leavePos = () => {
+    if (lines.length > 0 && !confirm('Leave this bill? Its items are not saved (hold it with F8 to keep them).')) return;
+    navigate({to: '/shop-admin/sales-bills'});
+  };
+  const lastLine = lines[lines.length - 1];
+  const focusLastQty = () => {
+    const inputs = document.querySelectorAll<HTMLInputElement>('[data-pos-qty]');
+    const el = inputs[inputs.length - 1];
+    el?.focus();
+    el?.select();
+  };
+  const focusField = (el: HTMLInputElement | null) => {
+    el?.focus();
+    el?.select();
+  };
+  const anyModal =
+    isNewCustomerModalOpen || showHeldModal || !!lastCreatedBill || showHelp || showSettings;
+  const onMain = !anyModal;
+  const shortcuts: Shortcut[] = [
+    {key: 'F1', label: 'Search / scan an item', run: () => focusField(searchInputRef.current), when: onMain},
+    {key: 'F2', label: 'Customer phone', run: () => focusField(phoneInputRef.current), when: onMain},
+    {key: 'F3', label: 'Walk-in customer', run: handleWalkIn, when: onMain},
+    {key: 'F4', label: 'Quantity of the last item', run: focusLastQty, when: onMain && lines.length > 0},
+    {
+      key: 'F6',
+      label: 'Bill discount',
+      run: () => focusField(discountInputRef.current),
+      when: onMain && discountOn,
+      hidden: !discountOn,
+    },
+    {key: 'F7', label: 'Cash received', run: () => focusField(cashInputRef.current), when: onMain},
+    {key: 'F8', label: 'Hold this bill', run: handleHoldBill, when: onMain},
+    {key: 'F9', label: 'Held bills', run: () => setShowHeldModal(true), when: onMain},
+    {
+      key: 'F10',
+      label: isEstimate ? 'Print estimate' : 'Save & complete bill',
+      run: () => (isEstimate ? handlePrintEstimate() : handleCompleteBill('CONFIRMED')),
+      when: onMain && !save.isPending && lines.length > 0,
+    },
+    {
+      key: 'Enter',
+      ctrl: true,
+      label: isEstimate ? 'Print estimate' : 'Save & complete bill',
+      run: () => (isEstimate ? handlePrintEstimate() : handleCompleteBill('CONFIRMED')),
+      when: onMain && !save.isPending && lines.length > 0,
+      hidden: true,
+    },
+    {
+      key: 's',
+      ctrl: true,
+      label: 'Save as draft',
+      run: () => handleCompleteBill('DRAFT'),
+      when: onMain && !isEstimate && !save.isPending && lines.length > 0,
+    },
+    {key: 'n', alt: true, label: 'New customer', run: () => setIsNewCustomerModalOpen(true), when: onMain},
+    {key: 'c', alt: true, label: 'Clear the bill', run: () => clearBill(), when: onMain},
+    {
+      key: '+',
+      label: 'Last item: one more',
+      run: () => lastLine && handleUpdateQty(lastLine.id, 1),
+      when: onMain && !!lastLine,
+    },
+    {
+      key: '-',
+      label: 'Last item: one less',
+      run: () => lastLine && handleUpdateQty(lastLine.id, -1),
+      when: onMain && !!lastLine,
+    },
+    {
+      key: 'Delete',
+      label: 'Remove the last item',
+      run: () => lastLine && handleRemoveLine(lastLine.id),
+      when: onMain && !!lastLine,
+    },
+    {key: '?', label: 'Show these shortcuts', run: () => setShowHelp(true), when: onMain},
+    {
+      key: 'Escape',
+      keys: 'Esc',
+      label: 'Leave the box / back to sales bills',
+      inInputs: true,
+      run: (e) => {
+        if (isTyping(e.target)) (e.target as HTMLElement).blur();
+        else leavePos();
+      },
+      when: onMain && !showItemSuggestions && !showCustomerDropdown,
+    },
+    // Pop-ups: Esc closes them; after a bill, Enter prints and N starts the next one
+    {
+      key: 'Escape',
+      label: 'Close',
+      inInputs: true,
+      run: () => {
+        setIsNewCustomerModalOpen(false);
+        setShowHeldModal(false);
+        setShowSettings(false);
+      },
+      when: isNewCustomerModalOpen || showHeldModal || showSettings,
+      hidden: true,
+    },
+    {
+      key: 'Enter',
+      label: 'Print receipt',
+      run: () => lastCreatedBill && printSalesBill(lastCreatedBill),
+      when: !!lastCreatedBill,
+      hidden: true,
+    },
+    {
+      key: 'n',
+      label: 'Next bill',
+      run: () => {
+        setLastCreatedBill(null);
+        setTimeout(() => searchInputRef.current?.focus(), 0);
+      },
+      when: !!lastCreatedBill,
+      hidden: true,
+    },
+    {
+      key: 'Escape',
+      label: 'Next bill',
+      run: () => {
+        setLastCreatedBill(null);
+        setTimeout(() => searchInputRef.current?.focus(), 0);
+      },
+      when: !!lastCreatedBill,
+      hidden: true,
+    },
+  ];
+  useShortcuts(shortcuts);
+  // Ready to scan as soon as the screen opens
+  useEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
+
   const shopHeaderInfo = useMemo(() => {
     const shift = dashboard?.counter?.openedAt
       ? `Shift opened ${new Date(dashboard.counter.openedAt).toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'})}`
@@ -833,23 +993,28 @@ export default function NewBillPOSPage() {
   }, [dashboard]);
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-80px)] -m-4 md:-m-6 2xl:-m-10 bg-[#FAF8F5] text-espresso select-none font-sans">
-      {/* 1. TOP HEADER & METADATA BAR */}
-      <div className="border-b border-ivory-300 bg-[#FAF8F5] px-4 md:px-6 py-2.5">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#FAF8F5] text-espresso font-sans">
+      {/* 1. TOP BAR: full screen, no sidebar (Phase 4) */}
+      <div className="border-b border-ivory-300 bg-white px-3 md:px-5 py-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Breadcrumb & Shift Info */}
-          <div>
-            <p className="text-[11px] font-medium text-outline">
-              {shopHeaderInfo}
-            </p>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-[11px] font-bold tracking-wider uppercase text-outline">
-                BILLING / NEW BILL
-              </span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={leavePos}
+              title="Back to sales bills (Esc)"
+              className="inline-flex items-center gap-1.5 rounded-md border border-ivory-300 px-2.5 py-1.5 text-xs font-semibold text-espresso hover:bg-ivory-100"
+            >
+              <ArrowLeft size={14} /> Back
+              <kbd className="ml-1 hidden rounded border border-ivory-300 bg-ivory-50 px-1 font-mono text-[10px] text-outline sm:inline">
+                Esc
+              </kbd>
+            </button>
+            <div>
+              <h1 className="font-serif text-xl font-bold leading-tight tracking-tight text-burgundy">
+                {quotationRef ? `Bill quotation ${quotationRef.number}` : saleType === 'WHOLESALE' ? 'New wholesale bill' : 'New bill'}
+              </h1>
+              <p className="text-[11px] font-medium text-outline">{shopHeaderInfo}</p>
             </div>
-            <h1 className="font-serif text-2xl font-bold tracking-tight text-burgundy mt-0.5">
-              {quotationRef ? `Bill quotation ${quotationRef.number}` : saleType === 'WHOLESALE' ? 'New wholesale bill' : 'New bill'}
-            </h1>
           </div>
 
           {/* Retail / Wholesale, Type, Salesman, Hold Controls */}
@@ -875,8 +1040,9 @@ export default function NewBillPOSPage() {
                 TYPE
               </span>
               <select
-                value={billType}
-                onChange={(e) => setBillType(e.target.value as PosBillType)}
+                value={billChoice}
+                onChange={(e) => setBillChoice(e.target.value as BillChoice)}
+                title={billChoice === 'TAX_INVOICE' ? (isB2B ? 'B2B: GSTIN filled in' : 'B2C: no customer GSTIN') : undefined}
                 className="text-xs font-medium text-espresso bg-transparent focus:outline-none cursor-pointer pr-1"
               >
                 {BILL_TYPES.map((t) => (
@@ -885,6 +1051,11 @@ export default function NewBillPOSPage() {
                   </option>
                 ))}
               </select>
+              {billChoice === 'TAX_INVOICE' && (
+                <span className="ml-1 rounded bg-ivory-100 px-1.5 py-0.5 text-[10px] font-bold text-outline">
+                  {isB2B ? 'B2B' : 'B2C'}
+                </span>
+              )}
             </div>
 
             {/* SALESMAN Dropdown */}
@@ -928,6 +1099,27 @@ export default function NewBillPOSPage() {
               <span className="text-xs text-outline font-semibold">
                 ({heldBills.length})
               </span>
+              <span className="text-[10px] bg-ivory-100 px-1 rounded font-mono text-outline">F9</span>
+            </button>
+
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                title="Billing settings: discount and credit"
+                aria-label="Billing settings"
+                className="rounded-md border border-ivory-300 bg-white p-1.5 text-outline hover:bg-ivory-100 hover:text-espresso"
+              >
+                <Settings2 size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              title="Keyboard shortcuts (?)"
+              className="inline-flex items-center gap-1.5 rounded-md border border-ivory-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-espresso hover:bg-ivory-100"
+            >
+              <Keyboard size={15} /> Shortcuts
             </button>
           </div>
         </div>
@@ -963,7 +1155,7 @@ export default function NewBillPOSPage() {
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     setSelectedSuggestionIndex((prev) => Math.max(prev - 1, 0));
-                  } else if (e.key === 'Enter') {
+                  } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
                     e.preventDefault();
                     if (inventorySuggestions.length > 0) {
                       handleAddItem(inventorySuggestions[selectedSuggestionIndex] || inventorySuggestions[0]);
@@ -1178,6 +1370,11 @@ export default function NewBillPOSPage() {
 
                         {/* Rate (Editable) */}
                         <td className="py-3 px-3 text-right">
+                          {!discountOn ? (
+                            <span className="font-bold text-espresso text-xs" title="Rates are fixed: discounts are off">
+                              {inr(item.rate)}
+                            </span>
+                          ) : (
                           <div className="inline-flex items-center justify-end">
                             <span className="text-outline text-xs mr-0.5">₹</span>
                             <input
@@ -1191,6 +1388,7 @@ export default function NewBillPOSPage() {
                               className="w-16 text-right font-bold text-espresso text-xs bg-transparent border-b border-dashed border-ivory-300 hover:border-burgundy focus:border-burgundy focus:outline-none"
                             />
                           </div>
+                          )}
                         </td>
 
                         {/* QTY Stepper */}
@@ -1204,9 +1402,16 @@ export default function NewBillPOSPage() {
                               <Minus size={12} />
                             </button>
                             <input
-                              ref={idx === 0 ? firstQtyInputRef : undefined}
+                              data-pos-qty
                               type="number"
                               min={1}
+                              onKeyDown={(e) => {
+                                // Enter: back to the item search for the next scan
+                                if (e.key === 'Enter' && !e.ctrlKey) {
+                                  e.preventDefault();
+                                  searchInputRef.current?.focus();
+                                }
+                              }}
                               value={item.quantity}
                               onChange={(e) =>
                                 handleSetQty(item.id, parseInt(e.target.value) || 1)
@@ -1245,7 +1450,7 @@ export default function NewBillPOSPage() {
             <div className="border-t border-ivory-300 bg-[#FAF8F5] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="text-outline font-medium">
                 <span className="font-bold text-espresso">
-                  {totals.linesCount} lines
+                  {totals.linesCount} {totals.linesCount === 1 ? 'item' : 'items'}
                 </span>
                 {' · '}
                 <span className="font-bold text-espresso">
@@ -1261,26 +1466,23 @@ export default function NewBillPOSPage() {
                 )}
               </div>
 
-              {/* Keyboard shortcuts badges matching reference design */}
-              <div className="flex items-center gap-3 text-[11px] text-outline font-medium select-none">
-                <span className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 rounded border border-ivory-300 bg-white font-mono text-[10px]">
-                    F4
-                  </kbd>{' '}
-                  qty
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 rounded border border-ivory-300 bg-white font-mono text-[10px]">
-                    F6
-                  </kbd>{' '}
-                  discount
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 rounded border border-ivory-300 bg-white font-mono text-[10px]">
-                    Del
-                  </kbd>{' '}
-                  remove line
-                </span>
+              {/* The most used keys; ? lists them all */}
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-outline font-medium select-none">
+                {[
+                  ['F4', 'qty'],
+                  ['+ / −', 'last item'],
+                  ...(discountOn ? [['F6', 'discount']] : []),
+                  ['Del', 'remove last'],
+                  ['F10', 'save'],
+                  ['?', 'all keys'],
+                ].map(([k, label]) => (
+                  <span key={k} className="flex items-center gap-1">
+                    <kbd className="px-1.5 py-0.5 rounded border border-ivory-300 bg-white font-mono text-[10px]">
+                      {k}
+                    </kbd>{' '}
+                    {label}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
@@ -1288,28 +1490,44 @@ export default function NewBillPOSPage() {
 
         {/* RIGHT COLUMN: Customer, Summary & Payment Panel */}
         <div className="w-full lg:w-[380px] bg-white border-l border-ivory-300 flex flex-col p-4 md:p-5 overflow-y-auto">
-          {/* CUSTOMER HEADER & SELECTOR */}
+          {/* CUSTOMER: walk-in by default; phone, name and address are optional (Phase 4) */}
           <div className="mb-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-bold uppercase tracking-wider text-outline">
-                CUSTOMER
+                CUSTOMER <span className="normal-case font-medium tracking-normal">(optional)</span>
               </span>
-              <button
-                type="button"
-                onClick={() => setIsNewCustomerModalOpen(true)}
-                className="text-xs font-bold text-burgundy hover:underline flex items-center gap-1"
-              >
-                <Plus size={12} /> NEW
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleWalkIn}
+                  title="Walk-in customer (F3)"
+                  className={`px-2.5 py-1 rounded border text-[11px] font-bold tracking-wider uppercase transition-colors ${
+                    isWalkIn
+                      ? 'border-burgundy bg-burgundy/10 text-burgundy'
+                      : 'border-ivory-300 bg-white text-espresso hover:bg-ivory-100'
+                  }`}
+                >
+                  Walk-in <span className="font-mono text-[10px] opacity-70">F3</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsNewCustomerModalOpen(true)}
+                  title="Save a new customer (Alt+N)"
+                  className="text-xs font-bold text-burgundy hover:underline flex items-center gap-1 px-1"
+                >
+                  <UserPlus size={13} /> NEW
+                </button>
+              </div>
             </div>
 
-            {/* Phone search input & WALK-IN toggle */}
-            <div className="flex items-center gap-2 mb-2 relative">
-              <div className="flex-1 flex items-center border border-ivory-300 rounded px-2.5 py-1.5 bg-[#FAF8F5] focus-within:bg-white focus-within:border-burgundy transition-all">
+            {/* Phone: finds a saved customer as you type */}
+            <div className="relative mb-2">
+              <div className="flex items-center border border-ivory-300 rounded px-2.5 py-1.5 bg-[#FAF8F5] focus-within:bg-white focus-within:border-burgundy transition-all">
                 <span className="text-xs font-medium text-outline mr-1.5">+91</span>
                 <input
+                  ref={phoneInputRef}
                   type="text"
-                  placeholder="10-digit mobile"
+                  placeholder="Mobile number (F2)"
                   value={customerPhone}
                   {...phoneInputProps}
                   onChange={(e) => {
@@ -1317,27 +1535,23 @@ export default function NewBillPOSPage() {
                     setCustomerPhone(v);
                     setCustomerSearchQuery(v);
                     setShowCustomerDropdown(v.length >= 2);
+                    if (v) setIsWalkIn(false);
+                    else if (!customerName.trim()) setIsWalkIn(true);
                   }}
                   onFocus={() => {
                     if (customerPhone.trim().length >= 2) setShowCustomerDropdown(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setShowCustomerDropdown(false);
+                    if (e.key === 'Enter' && customerSuggestions?.length && showCustomerDropdown) {
+                      e.preventDefault();
+                      handleSelectCustomer(customerSuggestions[0]);
+                    }
                   }}
                   className="w-full text-xs font-bold text-espresso bg-transparent focus:outline-none placeholder-outline/50"
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleWalkIn}
-                className={`px-3 py-1.5 rounded border text-xs font-bold tracking-wider uppercase transition-colors ${
-                  isWalkIn
-                    ? 'border-burgundy bg-burgundy/10 text-burgundy'
-                    : 'border-ivory-300 bg-white text-espresso hover:bg-ivory-100'
-                }`}
-              >
-                WALK-IN
-              </button>
-
-              {/* Customer search suggestions dropdown */}
               {showCustomerDropdown && customerSuggestions && customerSuggestions.length > 0 && (
                 <>
                   <div
@@ -1367,52 +1581,82 @@ export default function NewBillPOSPage() {
               )}
             </div>
 
-            {/* Selected Customer Card (matching reference design) */}
-            {!isWalkIn && customerName && (
-              <div className="p-3 border border-ivory-300 rounded-lg bg-[#FAF8F5] mb-2.5">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-bold text-espresso">
-                    {customerName}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                    REGULAR
-                  </span>
+            {/* Name */}
+            <input
+              type="text"
+              placeholder="Customer name"
+              value={customerName}
+              maxLength={120}
+              onChange={(e) => {
+                const v = toPartyName(e.target.value);
+                setCustomerName(v);
+                if (v.trim()) setIsWalkIn(false);
+                else if (!customerPhone) setIsWalkIn(true);
+              }}
+              className="w-full border border-ivory-300 rounded px-2.5 py-1.5 text-xs font-semibold text-espresso bg-[#FAF8F5] focus:bg-white focus:border-burgundy focus:outline-none placeholder-outline/50 mb-2"
+            />
+
+            {isWalkIn && (
+              <p className="text-[11px] text-outline mb-2">
+                Walk-in customer: no details needed. Add a phone to send the bill or find them later.
+              </p>
+            )}
+
+            {/* A saved customer who owes money */}
+            {!isWalkIn && (customerPreviousDue > 0 || (creditOn && customerCreditLimit > 0)) && (
+              <div className="p-2.5 border border-ivory-300 rounded-lg bg-[#FAF8F5] mb-2 space-y-1 text-xs">
+                <div className="flex justify-between text-outline">
+                  <span>Previous due</span>
+                  <span className="font-bold text-rose-700">{inr(customerPreviousDue)}</span>
                 </div>
-                <div className="space-y-1 text-xs">
-                  <div className="flex justify-between text-outline">
-                    <span>Previous due</span>
-                    <span className="font-bold text-rose-700">
-                      {inr(customerPreviousDue)}
-                    </span>
-                  </div>
+                {creditOn && (
                   <div className="flex justify-between text-outline">
                     <span>Credit limit</span>
                     <span className="font-medium text-espresso">
-                      {customerCreditLimit > 0
-                        ? inr(customerCreditLimit)
-                        : 'No limit'}
+                      {customerCreditLimit > 0 ? inr(customerCreditLimit) : 'No limit'}
                     </span>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
-            {/* CUSTOMER GSTIN (FOR B2B) */}
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-outline mb-1">
-                CUSTOMER GSTIN {isB2B ? '(REQUIRED)' : '(FOR B2B)'}
-              </p>
-              <input
-                type="text"
-                placeholder={isB2B ? 'e.g. 27ABCDE1234F1Z5' : 'Optional'}
-                value={customerGSTIN}
-                maxLength={15}
-                required={isB2B}
-                onChange={(e) => setCustomerGSTIN(e.target.value.toUpperCase())}
-                className="w-full border border-ivory-300 rounded px-2.5 py-1.5 text-xs text-espresso bg-[#FAF8F5] focus:bg-white focus:border-burgundy focus:outline-none"
-              />
-            </div>
+            {/* Address and GSTIN: only when needed */}
+            {showMoreCustomer || customerAddress || customerGSTIN || isB2B ? (
+              <div className="space-y-2">
+                <textarea
+                  rows={2}
+                  placeholder="Address (optional, printed on the bill)"
+                  value={customerAddress}
+                  maxLength={300}
+                  onChange={(e) => {
+                    setCustomerAddress(e.target.value);
+                    if (e.target.value.trim()) setIsWalkIn(false);
+                  }}
+                  className="w-full resize-none border border-ivory-300 rounded px-2.5 py-1.5 text-xs text-espresso bg-[#FAF8F5] focus:bg-white focus:border-burgundy focus:outline-none placeholder-outline/50"
+                />
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-outline mb-1">
+                    CUSTOMER GSTIN {isB2B ? '(B2B TAX INVOICE)' : '(OPTIONAL, MAKES IT B2B)'}
+                  </p>
+                  <input
+                    type="text"
+                    placeholder={isB2B ? 'e.g. 27ABCDE1234F1Z5' : 'Optional'}
+                    value={customerGSTIN}
+                    maxLength={15}
+                    onChange={(e) => setCustomerGSTIN(e.target.value.toUpperCase())}
+                    className="w-full border border-ivory-300 rounded px-2.5 py-1.5 text-xs text-espresso bg-[#FAF8F5] focus:bg-white focus:border-burgundy focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowMoreCustomer(true)}
+                className="text-[11px] font-semibold text-burgundy hover:underline"
+              >
+                + Address / GSTIN
+              </button>
+            )}
           </div>
 
           <hr className="border-ivory-200 mb-3.5" />
@@ -1424,14 +1668,20 @@ export default function NewBillPOSPage() {
               <span className="font-medium text-espresso">{inr(totals.grossMRP)}</span>
             </div>
 
-            <div className="flex justify-between text-emerald-800 font-medium">
-              <span>Discount on MRP</span>
-              <span>-₹{totals.discountOnMRP.toLocaleString('en-IN')}</span>
-            </div>
+            {totals.discountOnMRP > 0 && (
+              <div className="flex justify-between text-emerald-800 font-medium">
+                <span>Discount on MRP</span>
+                <span>-₹{totals.discountOnMRP.toLocaleString('en-IN')}</span>
+              </div>
+            )}
 
-            {/* Bill discount input */}
+            {/* Bill discount input: only when the owner allows discounts */}
+            {discountOn && (
             <div className="flex items-center justify-between text-outline">
-              <span>Bill discount</span>
+              <span>
+                Bill discount{' '}
+                <kbd className="ml-1 rounded border border-ivory-300 bg-ivory-50 px-1 font-mono text-[10px]">F6</kbd>
+              </span>
               <div className="flex items-center border border-ivory-300 rounded bg-[#FAF8F5] focus-within:bg-white focus-within:border-burgundy">
                 <input
                   ref={discountInputRef}
@@ -1455,6 +1705,7 @@ export default function NewBillPOSPage() {
                 </button>
               </div>
             </div>
+            )}
 
             {/* GST from the server (rates by the shop's rule, split by state code) */}
             <div className="flex justify-between text-outline">
@@ -1515,7 +1766,7 @@ export default function NewBillPOSPage() {
                 PAYMENT
               </span>
               <span className="text-[11px] font-medium text-outline">
-                Split allowed
+                {creditOn ? 'Split allowed' : 'Split allowed · paid in full'}
               </span>
             </div>
 
@@ -1524,16 +1775,25 @@ export default function NewBillPOSPage() {
               <div className="flex items-center gap-2">
                 <span className="w-12 text-xs font-semibold text-espresso">Cash</span>
                 <input
+                  ref={cashInputRef}
                   type="number"
                   min={0}
+                  title="Cash received (F7)"
                   value={cashAmount || ''}
                   placeholder="0"
                   onChange={(e) => setCashAmount(parseFloat(e.target.value) || 0)}
                   className="w-24 border border-ivory-300 rounded px-2.5 py-1 text-right text-xs font-bold text-espresso bg-[#FAF8F5] focus:bg-white focus:border-burgundy focus:outline-none"
                 />
-                <div className="flex-1 border border-ivory-200 rounded px-2 py-1 text-right text-xs font-mono text-outline bg-ivory-50/50">
-                  {cashAmount}
-                </div>
+                {/* One tap: the rest of the bill in cash */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCashAmount(Math.max(0, round2(totals.net - upiAmount - cardAmount - creditAmount)))
+                  }
+                  className="flex-1 border border-ivory-300 rounded px-2 py-1 text-xs font-semibold text-espresso hover:bg-ivory-100"
+                >
+                  Exact cash
+                </button>
               </div>
 
               {/* UPI */}
@@ -1578,7 +1838,8 @@ export default function NewBillPOSPage() {
                 />
               </div>
 
-              {/* Credit */}
+              {/* Credit: only when the owner allows bills on credit */}
+              {creditOn && (
               <div className="flex items-center gap-2">
                 <span className="w-12 text-xs font-semibold text-burgundy">Credit</span>
                 <input
@@ -1603,6 +1864,7 @@ export default function NewBillPOSPage() {
                     ))}
                 </select>
               </div>
+              )}
             </div>
           </div>
 
@@ -1653,6 +1915,7 @@ export default function NewBillPOSPage() {
                 <>
                   <Check size={16} />
                   <span>Save & Complete Bill · {inr(totals.net)}</span>
+                  <span className="rounded bg-white/20 px-1 font-mono text-[10px]">F10</span>
                 </>
               )}
             </button>
@@ -1667,23 +1930,13 @@ export default function NewBillPOSPage() {
                 onClick={() => handleCompleteBill('DRAFT')}
                 className="flex-1 py-2 border border-ivory-300 hover:bg-ivory-100 rounded text-xs font-semibold text-espresso transition-colors disabled:opacity-50"
               >
-                Save as Draft
+                Save as Draft <span className="font-mono text-[10px] text-outline">Ctrl+S</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  if (lines.length > 0 && !confirm('Clear all items on this bill?')) {
-                    return;
-                  }
-                  setLines([]);
-                  setCashAmount(0);
-                  setUpiAmount(0);
-                  setCardAmount(0);
-                  setCreditAmount(0);
-                  setBillDiscount(0);
-                  resetCustomer();
-                }}
+                title="Clear the bill (Alt+C)"
+                onClick={() => clearBill()}
                 className="px-4 py-2 border border-ivory-300 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 rounded text-xs font-semibold text-outline transition-colors"
               >
                 Clear
@@ -1739,6 +1992,20 @@ export default function NewBillPOSPage() {
                   maxLength={120}
                   onChange={(e) => setNewCustName(toPartyName(e.target.value))}
                   className="w-full border border-ivory-300 rounded px-3 py-2 text-sm text-espresso focus:border-burgundy focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-outline mb-1">
+                  Address <span className="normal-case font-normal">(optional)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="House / flat, street, area, city, PIN"
+                  value={newCustAddress}
+                  maxLength={500}
+                  onChange={(e) => setNewCustAddress(e.target.value)}
+                  className="w-full resize-none border border-ivory-300 rounded px-3 py-2 text-sm text-espresso focus:border-burgundy focus:outline-none"
                 />
               </div>
 
@@ -1855,6 +2122,44 @@ export default function NewBillPOSPage() {
         </div>
       )}
 
+      <ShortcutHelp
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        title="Billing shortcuts"
+        shortcuts={shortcuts}
+      />
+
+      {/* BILLING SETTINGS: the owner switches discount and credit on or off */}
+      {showSettings && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/60 backdrop-blur-xs p-4"
+          onClick={() => setShowSettings(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-xl border border-ivory-300 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-ivory-200 bg-[#FAF8F5] px-5 py-3">
+              <h3 className="font-serif text-lg font-bold text-espresso">Billing settings</h3>
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                aria-label="Close"
+                className="p-1 text-outline hover:text-espresso"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5">
+              <BillingSwitches panel="shop-admin" compact />
+              <p className="mt-3 text-[11px] text-outline">
+                Applies to every shop of your company. Also on Company Profile → Settings.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* BILL SUCCESS / RECEIPT MODAL */}
       {lastCreatedBill && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/60 backdrop-blur-xs p-4">
@@ -1879,14 +2184,18 @@ export default function NewBillPOSPage() {
                 className="w-full py-2.5 bg-burgundy text-white text-xs font-bold rounded flex items-center justify-center gap-2 hover:bg-burgundy-deep"
               >
                 <Printer size={15} /> Print Receipt
+                <span className="rounded bg-white/20 px-1 font-mono text-[10px]">Enter</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setLastCreatedBill(null)}
+                onClick={() => {
+                  setLastCreatedBill(null);
+                  setTimeout(() => searchInputRef.current?.focus(), 0);
+                }}
                 className="w-full py-2 border border-ivory-300 rounded text-xs font-semibold text-espresso hover:bg-ivory-100"
               >
-                Start Next Bill
+                Start Next Bill <span className="font-mono text-[10px] text-outline">N / Esc</span>
               </button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import {Router} from 'express';
+import {mountEmployeeHr, mountMoneyAccounts} from './hr.routes';
 import {
     orgController,
     ecommerceController,
@@ -42,6 +43,8 @@ router.get('/shops/options', c.shopOptions);
 router.get('/shops/stats', c.shopStats);
 
 // Employees of this branch
+mountEmployeeHr(router);
+mountMoneyAccounts(router);
 router.route('/employees').get(c.listEmployees).post(c.createEmployee);
 router.route('/employees/:id').get(c.getEmployee).patch(c.updateEmployee);
 
@@ -95,6 +98,7 @@ router.get('/suppliers', supplierController.listSuppliers);
 router.post('/suppliers', supplierController.createSupplier);
 router.get('/suppliers/next-receipt', supplierController.getNextReceipt);
 router.get('/suppliers/:id/ledger', supplierController.getSupplierLedger);
+router.get('/suppliers/:id/history', supplierController.getSupplierHistory);
 router.post('/suppliers/payment', supplierController.recordPayment);
 
 
@@ -130,6 +134,7 @@ router.get('/approvals', branchApprovalController.list);
 
 // Reports
 router.get('/reports/pnl', branchReportsController.getPnl);
+router.get('/reports/purchases', branchReportsController.getPurchases);
 
 // Setup: Staff Overview
 router.get('/staff-overview', branchStaffController.list);

@@ -64,6 +64,14 @@ export type ListParams = {
   minDiscount?: number;
   inStock?: boolean;
   newOnly?: boolean;
+  // Phase 5 filters
+  size?: string;
+  city?: string;
+  minRating?: number;
+  maxLength?: number;
+  minWarranty?: number;
+  installation?: boolean;
+  noAssembly?: boolean;
   sort?: string;
   page?: number;
   limit?: number;
@@ -93,6 +101,18 @@ export const useProduct = (idOrSlug: string) =>
     // Branches add finish photos, prices and stock at any time: always show the latest
     staleTime: 0,
     refetchOnWindowFocus: true,
+  });
+
+/** Recently viewed products and more like them (ids come from this browser) */
+export const useRecommendations = (ids: string[]) =>
+  useQuery({
+    queryKey: ['recommendations', ids],
+    queryFn: () =>
+      api.get<{viewed: ProductList['items']; picked: ProductList['items']}>('/store/recommendations', {
+        ids: ids.join(','),
+      }),
+    enabled: ids.length > 0,
+    staleTime: 60_000,
   });
 
 export const useSuggest = (q: string) =>

@@ -1,4 +1,3 @@
-import BillDetailsModal from '@/components/Bills/BillDetailsModal';
 import {SalesStateBadge} from '@/components/Bills/BillStatusBadge';
 import {Column, GenericTable} from '@/components/Forms';
 import ListToolbar from '@/components/Org/ListToolbar';
@@ -15,6 +14,7 @@ import {exportSalesExcel} from '@/utils/exportSalesExcel';
 import {Download, Eye} from 'lucide-react';
 import {ReactNode, useState} from 'react';
 import toast from 'react-hot-toast';
+import {useNavigate} from '@tanstack/react-router';
 
 const PANEL = 'branch-admin';
 
@@ -65,7 +65,10 @@ export default function BranchSalesBillsPage() {
   const [shopId, setShopId] = useState<string | undefined>();
   const [mode, setMode] = useState<PaymentMethod | ''>('');
   const [status, setStatus] = useState<StatusFilter>('');
-  const [viewingId, setViewingId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // A bill opens full screen, without the sidebar (Phase 4)
+  const openBill = (billId: string) =>
+    navigate({to: '/branch-admin/sales-bills/$billId' as never, params: {billId} as never});
   const [exporting, setExporting] = useState(false);
 
   const filters: BranchSalesParams = {
@@ -278,12 +281,12 @@ export default function BranchSalesBillsPage() {
           onRetry={refetch}
           emptyTitle="No sales bills"
           emptyMessage="No bills match these filters."
-          onRowClick={(b) => setViewingId(b.id)}
+          onRowClick={(b) => openBill(b.id)}
           rowActions={() => [
             {
               label: 'View',
               icon: <Eye size={16} />,
-              onClick: (b) => setViewingId(b.id),
+              onClick: (b) => openBill(b.id),
             },
           ]}
           pagination={data?.pagination}
@@ -419,14 +422,6 @@ export default function BranchSalesBillsPage() {
         </Panel>
       </div>
 
-      {viewingId && (
-        <BillDetailsModal
-          panel={PANEL}
-          kind="sales"
-          billId={viewingId}
-          onClose={() => setViewingId(null)}
-        />
-      )}
     </>
   );
 }

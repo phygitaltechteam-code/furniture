@@ -15,11 +15,21 @@ const money = (label: string) => field({label, kind: 'price', required: false});
 /** Optional size in cm: blank, or a number above 0 */
 const cm = (label: string) =>
   z
-    .union([z.string(), z.number()])
-    .transform((v) => (v === '' || v === null ? undefined : Number(v)))
+    .union([z.string(), z.number(), z.undefined()]) // undefined: submit parses the resolver output again
+    .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
     .refine(
       (v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 5000),
       `${label} must be between 0 and 5000 cm`,
+    );
+
+/** Optional weight of one piece in kg: blank, or a number above 0 */
+const kg = (label: string) =>
+  z
+    .union([z.string(), z.number(), z.undefined()]) // undefined: submit parses the resolver output again
+    .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
+    .refine(
+      (v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 5000),
+      `${label} must be between 0 and 5000 kg`,
     );
 
 export const PRODUCT_KINDS = [
@@ -68,7 +78,17 @@ const variantRow = z
     mrp: money('Variant MRP'),
     sellingPrice: money('Variant Price'),
     wholesalePrice: money('Variant Wholesale'),
-    openingStock: field({label: 'Opening Stock', kind: 'quantity', required: false}),
+    franchisePrice: money('Variant Franchise'),
+    /** Weight of one piece of this size; blank = the product's weight */
+    weightKg: kg('Weight'),
+    /** Own barcode; blank = built from the barcode parts picked on the form */
+    barcode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => v === '' || /^[A-Z0-9-]{4,40}$/.test(v), '4-40 letters, numbers or dashes'),
+    rackNo: text('Rack No', 40),
+    openingStock: field({label: 'Qty', kind: 'quantity', required: false}),
   })
   .superRefine((v, ctx) => {
     if (v.mrp !== undefined && v.sellingPrice !== undefined && v.sellingPrice > v.mrp) {
@@ -119,10 +139,15 @@ export const shopProductSchema = z
     ),
     warrantyTerms: text('Warranty Terms', 500),
     unit: z.string().min(1, 'Unit is required'),
+    /** Bought by kg from the supplier, sold by the piece (e.g. steel bartan) */
+    buyByWeight: z.boolean(),
+    weightKg: kg('Weight per piece'),
     mrp: field({label: 'MRP', kind: 'price'}).refine((v) => v > 0, 'MRP must be more than 0'),
     sellingPrice: money('Selling Price'),
     wholesalePrice: money('Wholesale Price'),
-    purchasePrice: money('Purchase Cost'),
+    purchasePrice: money('Purchase Price'),
+    franchisePrice: money('Franchise Price'),
+    rackNo: text('Rack No', 40),
     status: z.enum(['DRAFT', 'PUBLISHED', 'UNPUBLISHED']),
     // 'AUTO' = the branch GST rule, else a fixed rate such as '18'
     taxRate: z.string(),
@@ -149,6 +174,10 @@ export const shopProductSchema = z
     if (v.wholesalePrice !== undefined && v.wholesalePrice > v.mrp) {
       ctx.addIssue({code: 'custom', path: ['wholesalePrice'], message: 'Wholesale Price cannot be more than MRP'});
     }
+    // Pieces are worked out from the kg bought, so every size needs a weight
+    if (v.buyByWeight && v.weightKg === undefined && v.variants.some((row) => row.weightKg === undefined)) {
+      ctx.addIssue({code: 'custom', path: ['weightKg'], message: 'Enter the weight of one piece (or of every size)'});
+    }
     const seen = new Set<string>();
     v.variants.forEach((row, i) => {
       const key = `${row.variantName.trim().toLowerCase()}|${row.finish.trim().toLowerCase()}`;
@@ -156,6 +185,9 @@ export const shopProductSchema = z
         ctx.addIssue({code: 'custom', path: ['variants', i, 'variantName'], message: 'This variant and finish is already listed'});
       }
       seen.add(key);
+      if (row.barcode && v.variants.some((o, j) => j < i && o.barcode.trim().toUpperCase() === row.barcode)) {
+        ctx.addIssue({code: 'custom', path: ['variants', i, 'barcode'], message: 'This barcode is used twice'});
+      }
     });
   });
 
@@ -168,6 +200,10 @@ export const EMPTY_VARIANT = {
   mrp: '',
   sellingPrice: '',
   wholesalePrice: '',
+  franchisePrice: '',
+  weightKg: '',
+  barcode: '',
+  rackNo: '',
   openingStock: '',
 };
 
@@ -197,11 +233,16 @@ export const EMPTY_SHOP_PRODUCT: ShopProductValues = {
   warrantyMonths: '',
   warrantyTerms: '',
   unit: 'PCS',
+  buyByWeight: false,
+  weightKg: '',
   mrp: '',
   sellingPrice: '',
   wholesalePrice: '',
   purchasePrice: '',
-  status: 'DRAFT',
+  franchisePrice: '',
+  rackNo: '',
+  // No draft step: a saved product is on sale straight away
+  status: 'PUBLISHED',
   taxRate: AUTO_RATE,
   hsnCode: '',
   careInstructions: '',
@@ -237,11 +278,15 @@ export const fromShopProduct = (p: ShopProduct): ShopProductValues => ({
   warrantyMonths: str(p.warrantyMonths),
   warrantyTerms: p.warrantyTerms ?? '',
   unit: p.unit || 'PCS',
+  buyByWeight: !!p.buyByWeight,
+  weightKg: str(p.weightKg),
   mrp: p.mrp,
   // A selling price equal to the MRP means "no discount"
   sellingPrice: p.sellingPrice < p.mrp ? p.sellingPrice : '',
   wholesalePrice: p.wholesalePrice ? p.wholesalePrice : '',
   purchasePrice: p.purchasePrice ? p.purchasePrice : '',
+  franchisePrice: p.franchisePrice ? p.franchisePrice : '',
+  rackNo: '',
   status: p.status === 'PUBLISHED' || p.status === 'UNPUBLISHED' ? p.status : 'DRAFT',
   taxRate: p.taxRate === null ? AUTO_RATE : String(p.taxRate),
   hsnCode: p.hsnCode ?? '',
@@ -254,7 +299,11 @@ export const fromShopProduct = (p: ShopProduct): ShopProductValues => ({
     mrp: str(v.mrp),
     sellingPrice: str(v.sellingPrice),
     wholesalePrice: str(v.wholesalePrice),
-    // Stock changes through purchase bills and adjustments, not this form
+    franchisePrice: str(v.franchisePrice),
+    weightKg: str(v.weightKg),
+    barcode: v.barcode ?? '',
+    rackNo: v.rackNo ?? '',
+    // Stock of saved sizes changes through purchase bills and adjustments, not this form
     openingStock: '',
   })),
 });
@@ -278,6 +327,10 @@ export const toShopProductBody = (
   variants: variants.map(({openingStock, ...v}) => ({
     ...v,
     id: v.id || undefined,
-    ...(isNew ? {openingStock: openingStock ?? 0} : {}),
+    barcode: v.barcode || undefined,
+    rackNo: v.rackNo || undefined,
+    weightKg: v.weightKg ?? null,
+    // Qty only for sizes being created (a new product, or rows added on edit)
+    ...(isNew || !v.id ? {openingStock: openingStock ?? 0} : {}),
   })),
 });

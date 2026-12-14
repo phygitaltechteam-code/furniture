@@ -9,7 +9,9 @@ interface CustomNodeJsGlobal extends Global {
 // Prevent multiple instances of Prisma Client in development
 declare const global: CustomNodeJsGlobal;
 
-const prisma = global.prisma || new PrismaClient();
+// Product saves (sizes, barcodes, opening stock) can pass the 5 s default on slower machines
+const prisma =
+    global.prisma || new PrismaClient({transactionOptions: {maxWait: 10_000, timeout: 20_000}});
 
 if (config.env === 'development') global.prisma = prisma;
 

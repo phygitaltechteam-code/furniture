@@ -9,6 +9,18 @@ import inventoryService, { LONG_ADJUST_TX, MAX_ADJUST_LINES } from './inventory.
 import { financialYear } from '@utils/day';
 
 const SLOW_DAYS = 60;
+/** In stock and no sale for this long: dead stock */
+const DEAD_DAYS = 180;
+/** Fast: at least this many sold in the last 30 days, or a month's sales cover the stock */
+const FAST_MIN_SOLD = 3;
+const INBOUND: MovementType[] = [
+  MovementType.PURCHASE_IN,
+  MovementType.TRANSFER_IN,
+  MovementType.PRODUCTION_IN,
+  MovementType.RETURN_RESTOCK,
+  MovementType.ADJUSTMENT_INCREASE,
+];
+export type Movement = 'FAST' | 'NORMAL' | 'SLOW' | 'DEAD';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type FlowColumn = 'purchase' | 'sold' | 'salesReturn' | 'transfer' | 'adjust' | 'production';
@@ -38,7 +50,7 @@ export type Scope = {
 
 export interface StockSummaryQuery {
   period?: 'today' | 'this-week' | 'this-month' | 'last-30-days' | 'all-time';
-  tab?: 'STOCK_SUMMARY' | 'LOW_OUT' | 'DAMAGED' | 'SLOW_MOVING';
+  tab?: 'STOCK_SUMMARY' | 'LOW_OUT' | 'DAMAGED' | 'SLOW_MOVING' | 'FAST_MOVING';
   search?: string;
   page?: number;
   limit?: number;
@@ -145,6 +157,7 @@ class StockService {
         id: true,
         productId: true,
         variantSku: true,
+        barcode: true,
         variantName: true,
         finish: true,
         mrp: true,
@@ -197,6 +210,41 @@ class StockService {
     }
     const costOf = new Map(costs.map((c) => [c.variantId, Number(c.unitCost)]));
     const slowSince = new Date(now.getTime() - SLOW_DAYS * DAY_MS);
+    const deadSince = new Date(now.getTime() - DEAD_DAYS * DAY_MS);
+
+    // Sold in the last 30 days (sales less cancelled sales)
+    const since30 = new Date(now.getTime() - 30 * DAY_MS);
+    const sold30Rows = await prisma.stockMovement.groupBy({
+      by: ['variantId', 'type'],
+      where: { branchId, variantId: { in: ids }, type: { in: [MovementType.SALE_OUT, MovementType.SALE_REVERSAL] }, createdAt: { gte: since30 } },
+      _sum: { quantity: true },
+    });
+    const sold30 = new Map<string, number>();
+    for (const r of sold30Rows) {
+      const q = (r._sum.quantity ?? 0) * (r.type === MovementType.SALE_OUT ? 1 : -1);
+      sold30.set(r.variantId, (sold30.get(r.variantId) ?? 0) + q);
+    }
+
+    // Age of the stock on hand, first in first out: walk back through stock-ins until
+    // they cover today's count; the date reached is when the oldest piece came in
+    const stocked = variants.filter((v) => (v.inventories[0]?.physicalQty ?? 0) > 0).map((v) => v.id);
+    const inbound = stocked.length
+      ? await prisma.stockMovement.findMany({
+          where: { branchId, variantId: { in: stocked }, type: { in: INBOUND } },
+          select: { variantId: true, quantity: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+    const oldestIn = new Map<string, Date>();
+    const covered = new Map<string, number>();
+    const closingOf = new Map(variants.map((v) => [v.id, v.inventories[0]?.physicalQty ?? 0]));
+    for (const m of inbound) {
+      const need = closingOf.get(m.variantId) ?? 0;
+      const have = covered.get(m.variantId) ?? 0;
+      if (have >= need) continue;
+      covered.set(m.variantId, have + Math.abs(m.quantity));
+      oldestIn.set(m.variantId, m.createdAt);
+    }
 
     const allItems = variants.map((v) => {
       const inv = v.inventories[0];
@@ -219,7 +267,7 @@ class StockService {
         productName: v.product.name,
         variantName: v.variantName,
         finish: v.finish,
-        barcode: v.variantSku,
+        barcode: v.barcode ?? v.variantSku,
         kind: v.product.productKind,
         businessLine: v.product.businessLine,
         sourcing: v.product.sourcing,
@@ -239,6 +287,21 @@ class StockService {
         isLowStock: available > 0 && available <= threshold,
         isSlowMoving: closing > 0 && (!since || since < slowSince),
         daysWithoutSale: sale ? Math.floor((now.getTime() - sale.getTime()) / DAY_MS) : null,
+        lastSaleAt: sale,
+        sold30: sold30.get(v.id) ?? 0,
+        // Days the oldest piece on hand has waited (no stock-in record: since it was first seen)
+        ageDays:
+          closing > 0
+            ? Math.floor((now.getTime() - (oldestIn.get(v.id) ?? firstMove.get(v.id) ?? now).getTime()) / DAY_MS)
+            : null,
+        movement: ((): Movement | null => {
+          const s30 = sold30.get(v.id) ?? 0;
+          if (s30 > 0 && (s30 >= FAST_MIN_SOLD || s30 >= closing)) return 'FAST';
+          if (closing <= 0) return s30 > 0 ? 'NORMAL' : null;
+          if (!since || since < deadSince) return 'DEAD';
+          if (since < slowSince) return 'SLOW';
+          return 'NORMAL';
+        })(),
       };
     });
 
@@ -246,6 +309,10 @@ class StockService {
     const lowOutItems = allItems.filter((i) => i.isLowStock || i.isOutOfStock);
     const damagedItems = allItems.filter((i) => i.damagedQty > 0);
     const slowMovingItems = allItems.filter((i) => i.isSlowMoving);
+    const fastMovingItems = allItems.filter((i) => i.movement === 'FAST');
+    const aged = allItems.filter((i) => i.ageDays !== null && i.closing > 0);
+    const bucket = (lo: number, hi: number) =>
+      aged.filter((i) => i.ageDays! >= lo && i.ageDays! <= hi).reduce((t, i) => t + i.closing, 0);
     const sum = (list: typeof allItems, value: (i: (typeof allItems)[number]) => number) =>
       list.reduce((t, i) => t + value(i), 0);
 
@@ -257,6 +324,8 @@ class StockService {
       filteredItems = damagedItems;
     } else if (tab === 'SLOW_MOVING') {
       filteredItems = slowMovingItems;
+    } else if (tab === 'FAST_MOVING') {
+      filteredItems = [...fastMovingItems].sort((a, b) => b.sold30 - a.sold30);
     }
 
     // Filter by search
@@ -285,12 +354,21 @@ class StockService {
         outCount: allItems.filter((i) => i.isOutOfStock).length,
         slowCount: slowMovingItems.length,
         slowDays: SLOW_DAYS,
+        fastCount: fastMovingItems.length,
+        deadCount: allItems.filter((i) => i.movement === 'DEAD').length,
+        deadDays: DEAD_DAYS,
+        // Pieces on hand by how long they have waited (first in, first out)
+        aging: { d0_30: bucket(0, 30), d31_90: bucket(31, 90), d91_180: bucket(91, 180), d180plus: bucket(181, 1e9) },
+        avgAgeDays: aged.length
+          ? Math.round(aged.reduce((t, i) => t + i.ageDays! * i.closing, 0) / aged.reduce((t, i) => t + i.closing, 0))
+          : null,
       },
       counts: {
         all: allItems.length,
         lowOut: lowOutItems.length,
         damaged: damagedItems.length,
         slowMoving: slowMovingItems.length,
+        fastMoving: fastMovingItems.length,
       },
       items: filteredItems,
     };

@@ -7,11 +7,11 @@ import {
 
 const STATUS: Record<CreditNoteStatus, {label: string; cls: string}> = {
   PENDING_APPROVAL: {
-    label: 'Needs approval',
+    label: 'Waiting',
     cls: 'bg-amber-50 text-amber-800 border-amber-200',
   },
   APPROVED: {
-    label: 'Approved',
+    label: 'Done',
     cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   },
   REJECTED: {

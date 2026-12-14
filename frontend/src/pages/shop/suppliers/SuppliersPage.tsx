@@ -1,5 +1,7 @@
 import {gstinError, nameError, phoneError, phoneInputProps, toGstin, toPartyName, toPersonName, toPhone} from '@/utils/inputRules';
 import React, {useState, useEffect, useMemo} from 'react';
+import SupplierHistoryDrawer from '@/components/Supplier/SupplierHistoryDrawer';
+import AccountSelect from '@/components/Accounts/AccountSelect';
 import {
   useSuppliers,
   useSupplierLedger,
@@ -44,6 +46,7 @@ export default function SuppliersPage({panel = 'shop-admin'}: SuppliersPageProps
 
   // Modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [historyId, setHistoryId] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState<CreateSupplierPayload>({
     name: '',
     contactPerson: '',
@@ -323,6 +326,13 @@ export default function SuppliersPage({panel = 'shop-admin'}: SuppliersPageProps
                     <p className="font-serif text-3xl font-bold text-[#5B3A29]">
                       {formatInr(activeSupplier.payable)}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryId(activeSupplier.id)}
+                      className="mt-2 rounded border border-[#5B3A29] px-3 py-1 text-xs font-semibold text-[#5B3A29] hover:bg-stone-50"
+                    >
+                      Purchase history & report
+                    </button>
                   </div>
                 </div>
 
@@ -497,15 +507,12 @@ export default function SuppliersPage({panel = 'shop-admin'}: SuppliersPageProps
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
                     PAID FROM
                   </label>
-                  <select
+                  <AccountSelect
+                    panel={panel}
                     value={paidFrom}
-                    onChange={(e) => setPaidFrom(e.target.value)}
+                    onChange={setPaidFrom}
                     className="w-full rounded border border-stone-200 bg-stone-50/60 px-3 py-2 text-xs font-medium text-stone-800 focus:border-[#5B3A29] focus:bg-white focus:outline-none"
-                  >
-                    <option value="Bank account">Bank account</option>
-                    <option value="Cash in branch register">Cash in branch register</option>
-                    <option value="Petty cash">Petty cash</option>
-                  </select>
+                  />
                 </div>
               </div>
 
@@ -680,6 +687,8 @@ export default function SuppliersPage({panel = 'shop-admin'}: SuppliersPageProps
           </div>
         </div>
       )}
+
+      <SupplierHistoryDrawer panel={panel} supplierId={historyId} onClose={() => setHistoryId(null)} />
     </div>
   );
 }

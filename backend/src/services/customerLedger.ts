@@ -19,6 +19,7 @@ type BillSnapshot = {
     deletedAt?: Date | null;
     customerName?: string | null;
     customerPhone?: string | null;
+    customerAddress?: string | null;
     totalAmount: number;
     balanceDue: number;
     /** Credit days given on the bill; only used when the bill creates the customer */
@@ -59,14 +60,17 @@ export const syncCustomerFromBill = async (
 
         const customer = await tx.shopCustomer.findFirst({
             where: {shopId: bill.shopId, mobile: phone},
-            select: {id: true, balanceDue: true, totalBought: true},
+            select: {id: true, balanceDue: true, totalBought: true, address: true},
         });
+        const address = after?.customerPhone?.trim() === phone ? after?.customerAddress?.trim() : undefined;
         if (customer) {
             await tx.shopCustomer.update({
                 where: {id: customer.id},
                 data: {
                     balanceDue: Math.max(0, round2(customer.balanceDue + due)),
                     totalBought: Math.max(0, round2(customer.totalBought + bought)),
+                    // A bill's address fills a customer who has none yet
+                    ...(address && !customer.address ? {address} : {}),
                 },
             });
         } else if (due > 0 || bought > 0) {
@@ -80,6 +84,7 @@ export const syncCustomerFromBill = async (
                     mobile: phone,
                     // Not given: the company's default credit days (P4-08)
                     creditDays: after?.creditDays ?? defaultCreditDays,
+                    address: address || null,
                     balanceDue: Math.max(0, due),
                     totalBought: Math.max(0, bought),
                 },
